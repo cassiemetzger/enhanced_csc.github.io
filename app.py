@@ -1,5 +1,6 @@
 from pathlib import Path
 import csv
+import gzip
 import io
 import math
 import json
@@ -13,7 +14,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.table import Table
 from flask import (
-    Flask, Response, abort, jsonify, redirect, render_template, request, send_file,
+    Flask, Response, abort, redirect, render_template, request, send_file,
     session, stream_with_context, url_for,
 )
 import gdown
@@ -191,51 +192,46 @@ def to_bool(value):
 
 
 def read_data():
-    with fits.open(DATA_FILE) as hdul:
-        table = Table(hdul[1].data)
-
     signed_in = "imbh_uid" in session
     fit_sources = get_fit_sources() if signed_in else {}
-
-    # case-insensitive lookup of the flag columns
-    lookup = {c.lower(): c for c in table.colnames}
-    flag_cols = {}
-    for flag in FLAGS:
-        col = lookup.get(flag.lower())
-        if col is None:
-            print(f"Warning: column '{flag}' not found in {DATA_FILE.name}; treating as False")
-        flag_cols[flag] = col
-
-    extra_cols = []
-    for name in EXTRA_COLUMNS:
-        col = lookup.get(name.lower())
-        if col is None:
-            print(f"Warning: extra column '{name}' not found in {DATA_FILE.name}")
-        else:
-            extra_cols.append((name, col))
-
     records = []
-    for source_id, row in enumerate(table):
-        ra = float(row["ra"])
-        dec = float(row["dec"])
-        if not (math.isfinite(ra) and math.isfinite(dec)):
-            continue  # skip rows without usable coordinates
-        record = {
-            "id": source_id,
-            "RA": ra,
-            "DEC": dec,
-        }
-        if not signed_in:
+    with fits.open(DATA_FILE, memmap=True) as hdul:
+        data = hdul[1].data
+        lookup = {name.lower(): name for name in data.dtype.names}
+        ra_col, dec_col = lookup["ra"], lookup["dec"]
+        name_col = lookup["name"]
+        flag_cols = {}
+        for flag in FLAGS:
+            col = lookup.get(flag.lower())
+            if col is None:
+                logging.warning(
+                    "Column '%s' not found in %s; treating as False",
+                    flag, DATA_FILE.name,
+                )
+            flag_cols[flag] = col
+
+        extra_cols = []
+        for name in EXTRA_COLUMNS:
+            col = lookup.get(name.lower())
+            if col is None:
+                logging.warning("Extra column '%s' not found in %s", name, DATA_FILE.name)
+            else:
+                extra_cols.append((name, col))
+
+        for source_id, (ra_value, dec_value) in enumerate(zip(data[ra_col], data[dec_col])):
+            ra, dec = float(ra_value), float(dec_value)
+            if not (math.isfinite(ra) and math.isfinite(dec)):
+                continue
+            record = {"id": source_id, "RA": ra, "DEC": dec}
+            if signed_in:
+                record["name"] = clean_name(data[name_col][source_id])
+                fit = fit_sources.get(record["name"], (False, None, None, False, None))
+                record["has_fit"], record["spectral_fit_source"] = fit[:2]
+                for label, col in extra_cols:
+                    record[label] = jsonable(data[col][source_id])
+                for flag, col in flag_cols.items():
+                    record[flag] = to_bool(data[col][source_id]) if col else False
             records.append(record)
-            continue
-        record["name"] = clean_name(row["name"])
-        fit = fit_sources.get(record["name"], (False, None, None, False, None))
-        record["has_fit"], record["spectral_fit_source"] = fit[:2]
-        for label, col in extra_cols:
-            record[label] = jsonable(row[col])
-        for flag, col in flag_cols.items():
-            record[flag] = to_bool(row[col]) if col else False
-        records.append(record)
     return records
 
 
@@ -253,9 +249,11 @@ def login_required(view):
 _cache = {
     "mtime": None, "table": None, "index": None, "names": None,
     "luminosities": None, "redshifts": None,
+    "numeric_columns": None, "type1_candidates": None,
 }
 _fit_cache = {"mtime": None, "sources": None, "missing_logged": False}
 _search_fit_cache = {"mtime": None, "bpt": None, "nbursts": None, "classes": None}
+_api_data_cache = {"key": None, "body": None}
 
 
 def _spectral_connection():
@@ -339,6 +337,13 @@ def get_table():
     if _cache["mtime"] != mtime:
         with fits.open(DATA_FILE) as hdul:
             table = Table(hdul[1].data)
+        numeric_columns = [
+            column for column in table.colnames
+            if column.lower() != "name"
+            and np.issubdtype(table[column].dtype, np.number)
+            and not np.issubdtype(table[column].dtype, np.bool_)
+            and np.asarray(table[column]).ndim == 1
+        ]
         index = {}
         names = []
         for i, value in enumerate(table["name"]):
@@ -366,10 +371,16 @@ def get_table():
             (to_bool(value) for value in table[lookup["ir_agn_line"]]),
             dtype=bool, count=len(table),
         ) if "ir_agn_line" in lookup else np.zeros(len(table), dtype=bool)
+        type1_col = lookup.get("type1_candidate")
+        type1_candidates = np.fromiter(
+            (to_bool(value) for value in table[type1_col]),
+            dtype=bool, count=len(table),
+        ) if type1_col else np.zeros(len(table), dtype=bool)
         _cache.update(
             mtime=mtime, table=table, index=index, names=names, luminosities=luminosities,
             redshifts=redshifts,
-            ir_wedge=ir_wedge, ir_line=ir_line,
+            numeric_columns=numeric_columns,
+            ir_wedge=ir_wedge, ir_line=ir_line, type1_candidates=type1_candidates,
         )
     return _cache["table"], _cache["index"]
 
@@ -395,6 +406,162 @@ def display_value(column, value):
         text = str(value.tolist())
         return text if len(text) < 200 else text[:197] + "..."
     return str(value).strip()
+
+
+def longform_field_groups(advanced_bounds, catalog_columns):
+    group_names = ("Chandra", "WISE", "AGNDB", "SDSS", "DESI", "PanSTARRS")
+    subgroup_names = {
+        "Chandra": (
+            "Positional information", "Photometric information",
+            "Spectroscopic information", "Variability information",
+            "Other Chandra information",
+        ),
+        "WISE": ("Positional information", "Photometric information", "Other WISE information"),
+        "AGNDB": ("Positional information", "Other AGNDB information"),
+        "SDSS": (
+            "Positional information", "Photometric information",
+            "Spectroscopic information", "Other SDSS information",
+            "LEGACY positional information", "LEGACY photometry",
+            "LEGACY other information",
+        ),
+        "DESI": (
+            "Positional information", "Photometric information",
+            "Spectroscopic information", "Other DESI information",
+        ),
+        "PanSTARRS": ("Positional information", "Photometric information"),
+    }
+    groups = {
+        name: {
+            subgroup: {"bounds": [], "columns": []}
+            for subgroup in subgroup_names[name]
+        }
+        for name in group_names
+    }
+    bounds_by_column = {bound["column"]: bound for bound in advanced_bounds}
+
+    def location(column):
+        upper = column.upper()
+        if upper.startswith("WISE_"):
+            return "WISE", upper.removeprefix("WISE_"), False
+        if upper.startswith("AGNDB_"):
+            return "AGNDB", upper.removeprefix("AGNDB_"), False
+        if upper.startswith("SDSS_"):
+            return "SDSS", upper.removeprefix("SDSS_"), False
+        if upper.startswith("DESI_"):
+            return "DESI", upper.removeprefix("DESI_"), False
+        if upper.startswith("LEG_"):
+            return "SDSS", upper.removeprefix("LEG_"), True
+        if upper.startswith("PS_"):
+            return "PanSTARRS", upper.removeprefix("PS_"), False
+        return "Chandra", upper, False
+
+    def subgroup(group, field, legacy):
+        if legacy:
+            if field.startswith(("RA", "DEC", "GLON", "GLAT")):
+                return "LEGACY positional information"
+            if field.startswith((
+                "GAIA_PHOT_", "DERED_FLUX_", "DERED_MAG_", "SNR_",
+                "G_R", "R_I", "R_Z", "I_Z", "EBV",
+            )):
+                return "LEGACY photometry"
+            return "LEGACY other information"
+
+        if group == "Chandra":
+            if field.startswith(("VAR_", "KS_", "KP_")) or field == "VAR_FLAG":
+                return "Variability information"
+            if field in {"RA", "DEC"} or field.startswith(("GAL_", "ERR_ELLIPSE_")):
+                return "Positional information"
+            if field.startswith(("FLUX_APER_", "HARD_")) or field == "SIGNIFICANCE":
+                return "Photometric information"
+            if field.startswith(("FLUX_", "POWLAW_", "BB_", "BREMS_", "APEC_")) or field in {
+                "CSC_B_LUM", "REC_Z", "Z_SOURCE",
+            }:
+                return "Spectroscopic information"
+            return "Other Chandra information"
+
+        if group == "WISE":
+            if field.startswith(("RA", "DEC", "GLON", "GLAT", "ELON", "ELAT", "PM", "SIGRA", "SIGDEC", "SIGRADE", "DIST", "SEP", "POS")):
+                return "Positional information"
+            if any(token in field for token in ("W1", "W2", "W3", "W4", "2MASS", "H_M_", "J_M_", "K_M_")):
+                return "Photometric information"
+            return "Other WISE information"
+
+        if group == "AGNDB":
+            return "Positional information" if field in {"RA", "DEC", "POS_ERROR"} else "Other AGNDB information"
+
+        if group == "SDSS":
+            if any(token in field for token in ("RA", "DEC", "PMRA", "PMDEC", "PARALLAX", "CSC_SEP")):
+                return "Positional information"
+            if field.endswith(("OBJID", "CATALOGID")) or field.startswith("OBJID_"):
+                return "Other SDSS information"
+            if (
+                any(token in field for token in ("SPECOBJ", "CLASS", "SUBCLASS", "PLATE", "MJD", "VDISP", "SPECTROFLUX", "SN_MEDIAN", "WARNING", "EXPTIME"))
+                or field in {"Z", "Z_ERR", "ZWARNING"}
+                or field.startswith("Z_")
+            ):
+                return "Spectroscopic information"
+            if any(token in field for token in ("FLUX", "MAG", "EBV", "WISE", "2MASS", "GAIA", "GLX_")):
+                return "Photometric information"
+            return "Other SDSS information"
+
+        if group == "DESI":
+            if field in {"RA", "DEC"}:
+                return "Positional information"
+            if any(token in field for token in ("Z", "SPECT", "DELTACHI2", "SURVEY", "PROGRAM")):
+                return "Spectroscopic information"
+            if any(token in field for token in ("FLUX", "MAG", "EBV")):
+                return "Photometric information"
+            return "Other DESI information"
+
+        if group == "PanSTARRS":
+            if field in {"RAMEAN", "DECMEAN"}:
+                return "Positional information"
+            return "Photometric information"
+
+        if field in {"RAMEAN", "DECMEAN"}:
+            return "Positional information"
+        return "Other " + group + " information"
+
+    for column in catalog_columns:
+        group, field, legacy = location(column)
+        section = groups[group][subgroup(group, field, legacy)]
+        section["columns"].append(column)
+        if column in bounds_by_column:
+            section["bounds"].append(bounds_by_column[column])
+
+    return [
+        {
+            "name": group,
+            "sections": [
+                {"name": name, **contents}
+                for name, contents in groups[group].items()
+                if contents["columns"]
+            ],
+        }
+        for group in group_names
+        if any(section["columns"] for section in groups[group].values())
+    ]
+
+
+DEFAULT_RESULT_COLUMNS = (
+    "name", "ra", "dec", "CSC_b_lum", "Rec_Z", "BPT_CLASS",
+    "IR_AGN_wedge", "IR_AGN_line", "has_spectral_fit",
+)
+
+RESULT_COLUMN_LABELS = {
+    "name": "Name",
+    "ra": "Chandra RA",
+    "dec": "Chandra DEC",
+    "CSC_b_lum": "L_X",
+    "Rec_Z": "Redshift",
+    "BPT_CLASS": "BPT class",
+    "IR_AGN_wedge": "IR AGN wedge",
+    "IR_AGN_line": "IR AGN line",
+    "has_spectral_fit": "Has spectral fit",
+    "has_NBURSTS_file": "Has NBURSTS file",
+    "NBURSTS_file": "NBURSTS file",
+    "spectral_fit_source": "Spectral fit source",
+}
 
 
 def sexagesimal(ra, dec):
@@ -455,54 +622,153 @@ def source_by_id(source_id):
 @login_required
 def source_search():
     table, _ = get_table()
+    embedded = request.args.get("embedded") == "1"
+    try:
+        highlight_id = int(request.args.get("highlight_id", ""))
+    except ValueError:
+        highlight_id = None
+    if highlight_id is not None and not 0 <= highlight_id < len(table):
+        highlight_id = None
     query = request.args.get("q", "").strip()
     min_text = request.args.get("lum_min", "").strip()
     max_text = request.args.get("lum_max", "").strip()
     redshift_min_text = request.args.get("redshift_min", "").strip()
     redshift_max_text = request.args.get("redshift_max", "").strip()
-    bpt_filter = request.args.get("bpt", "").strip()
-    wedge_filter = request.args.get("wedge", "")
-    line_filter = request.args.get("line", "")
-    nbursts_filter = request.args.get("nbursts", "")
+    ra_min_text = request.args.get("ra_min", "").strip()
+    ra_max_text = request.args.get("ra_max", "").strip()
+    dec_min_text = request.args.get("dec_min", "").strip()
+    dec_max_text = request.args.get("dec_max", "").strip()
+    center_ra_text = request.args.get("ra", "").strip() if embedded else ""
+    center_dec_text = request.args.get("dec", "").strip() if embedded else ""
+    radius_text = request.args.get("radius_arcsec", "").strip() if embedded else ""
+    advanced = request.args.get("advanced") == "1"
+    columns_were_submitted = "columns_present" in request.args
+    requested_columns = request.args.getlist("column")
+    category_filter = request.args.getlist("category")
+    agn_method_filter = request.args.getlist("agn_method")
+    type_filter = request.args.getlist("type1")
+    nbursts_filter = request.args.getlist("nbursts")
     error = None
+    bound_texts = {
+        "lum_min": min_text, "lum_max": max_text,
+        "redshift_min": redshift_min_text, "redshift_max": redshift_max_text,
+        "ra_min": ra_min_text, "ra_max": ra_max_text,
+        "dec_min": dec_min_text, "dec_max": dec_max_text,
+    }
+    bound_values = {}
+    for key, text in bound_texts.items():
+        try:
+            bound_values[key] = float(text) if text else None
+        except ValueError:
+            bound_values[key] = None
+            if not error:
+                error = "Enter all search bounds as numbers."
+    for lower, upper, label in (
+        ("lum_min", "lum_max", "Luminosity"),
+        ("redshift_min", "redshift_max", "Redshift"),
+        ("ra_min", "ra_max", "RA"),
+        ("dec_min", "dec_max", "Dec"),
+    ):
+        lower_value, upper_value = bound_values[lower], bound_values[upper]
+        if not error and any(
+            value is not None and not math.isfinite(value)
+            for value in (lower_value, upper_value)
+        ):
+            error = f"{label} bounds must be finite numbers."
+        if not error and lower_value is not None and upper_value is not None and lower_value > upper_value:
+            error = f"Minimum {label} must not exceed maximum {label}."
+    lum_min, lum_max = bound_values["lum_min"], bound_values["lum_max"]
+    redshift_min, redshift_max = bound_values["redshift_min"], bound_values["redshift_max"]
+    ra_min, ra_max = bound_values["ra_min"], bound_values["ra_max"]
+    dec_min, dec_max = bound_values["dec_min"], bound_values["dec_max"]
+
+    center_ra = center_dec = radius_arcsec = None
     try:
-        lum_min = float(min_text) if min_text else None
-        lum_max = float(max_text) if max_text else None
+        center_ra = float(center_ra_text) if center_ra_text else None
+        center_dec = float(center_dec_text) if center_dec_text else None
+        radius_arcsec = float(radius_text) if radius_text else None
     except ValueError:
-        lum_min = lum_max = None
-        error = "Enter luminosity limits as numbers in erg/s."
-    try:
-        redshift_min = float(redshift_min_text) if redshift_min_text else None
-        redshift_max = float(redshift_max_text) if redshift_max_text else None
-    except ValueError:
-        redshift_min = redshift_max = None
-        error = "Enter redshift limits as numbers."
-    if not error and ((lum_min is not None and not math.isfinite(lum_min)) or
-                      (lum_max is not None and not math.isfinite(lum_max))):
-        error = "Luminosity limits must be finite numbers."
-    if not error and lum_min is not None and lum_max is not None and lum_min > lum_max:
-        error = "Minimum luminosity must not exceed maximum luminosity."
-    if not error and ((redshift_min is not None and not math.isfinite(redshift_min)) or
-                      (redshift_max is not None and not math.isfinite(redshift_max))):
-        error = "Redshift limits must be finite numbers."
-    if not error and redshift_min is not None and redshift_max is not None and redshift_min > redshift_max:
-        error = "Minimum redshift must not exceed maximum redshift."
+        error = error or "Enter the center coordinates and search radius as numbers."
+    if not error and ((center_ra is None) != (center_dec is None)):
+        error = "Enter both right ascension and declination for a radius search."
+    if not error and radius_arcsec is not None and center_ra is None:
+        error = "Enter both right ascension and declination to use a search radius."
+    if not error and center_ra is not None:
+        if not math.isfinite(center_ra) or not 0 <= center_ra < 360:
+            error = "Right ascension must be between 0 and 360 degrees."
+        elif not math.isfinite(center_dec) or not -90 <= center_dec <= 90:
+            error = "Declination must be between -90 and 90 degrees."
+    if not error and radius_arcsec is not None and (
+        not math.isfinite(radius_arcsec) or radius_arcsec <= 0 or radius_arcsec > 180 * 3600
+    ):
+        error = "Search radius must be greater than 0 and no more than 648000 arcseconds."
+
+    numeric_columns = _cache["numeric_columns"]
+    result_column_order = list(DEFAULT_RESULT_COLUMNS) + [
+        column for column in table.colnames if column not in DEFAULT_RESULT_COLUMNS
+    ] + [
+        "has_NBURSTS_file", "NBURSTS_file", "spectral_fit_source",
+    ]
+    available_result_columns = set(result_column_order)
+    requested_column_set = (
+        set(requested_columns) & available_result_columns
+        if columns_were_submitted else set(DEFAULT_RESULT_COLUMNS)
+    )
+    selected_columns = [
+        column for column in result_column_order if column in requested_column_set
+    ]
+    result_column_labels = {
+        column: RESULT_COLUMN_LABELS.get(column, column)
+        for column in available_result_columns
+    }
+    result_columns = [
+        {"key": column, "label": result_column_labels[column]}
+        for column in selected_columns
+    ]
+    advanced_bounds = []
+    for column in numeric_columns:
+        lower_key, upper_key = f"min_{column}", f"max_{column}"
+        lower_text, upper_text = request.args.get(lower_key, "").strip(), request.args.get(upper_key, "").strip()
+        try:
+            lower_value = float(lower_text) if lower_text else None
+            upper_value = float(upper_text) if upper_text else None
+        except ValueError:
+            lower_value = upper_value = None
+            error = f"Enter numeric bounds for {column}."
+        if not error and any(
+            value is not None and not math.isfinite(value)
+            for value in (lower_value, upper_value)
+        ):
+            error = f"Bounds for {column} must be finite numbers."
+        if not error and lower_value is not None and upper_value is not None and lower_value > upper_value:
+            error = f"Minimum for {column} must not exceed maximum."
+        advanced_bounds.append({
+            "column": column,
+            "lower_key": lower_key,
+            "upper_key": upper_key,
+            "lower": lower_text,
+            "upper": upper_text,
+            "active": lower_value is not None or upper_value is not None,
+            "lower_value": lower_value,
+            "upper_value": upper_value,
+        })
+    if columns_were_submitted and not selected_columns:
+        error = error or "Select at least one result column to display."
 
     bpt_values, nbursts_values, bpt_classes = get_search_fit_data()
-    if bpt_filter not in bpt_classes:
-        bpt_filter = ""
-    if wedge_filter not in {"", "0", "1"}:
-        wedge_filter = ""
-    if line_filter not in {"", "0", "1"}:
-        line_filter = ""
-    if nbursts_filter not in {"", "0", "1"}:
-        nbursts_filter = ""
+    category_filter = sorted(set(category_filter) & {"agn", "starforming", "composite", "liner"})
+    agn_method_filter = sorted(set(agn_method_filter) & {"wedge", "line", "optical"})
+    type_filter = sorted(set(type_filter) & {"1", "2"})
+    nbursts_filter = sorted(set(nbursts_filter) & {"0", "1"})
 
     source_ids = np.arange(len(table))
     luminosities = _cache["luminosities"]
     redshifts = _cache["redshifts"]
     wedge_values = _cache["ir_wedge"]
     line_values = _cache["ir_line"]
+    type1_values = _cache["type1_candidates"]
+    ra_values = np.asarray(table["ra"], dtype=float)
+    dec_values = np.asarray(table["dec"], dtype=float)
     if query:
         name_matches = np.fromiter(
             (query.casefold() in name.casefold() for name in _cache["names"]),
@@ -517,15 +783,82 @@ def source_search():
         source_ids = source_ids[np.isfinite(redshifts[source_ids]) & (redshifts[source_ids] >= redshift_min)]
     if not error and redshift_max is not None:
         source_ids = source_ids[np.isfinite(redshifts[source_ids]) & (redshifts[source_ids] <= redshift_max)]
-    if bpt_filter:
-        source_ids = source_ids[bpt_values[source_ids] == bpt_filter]
-    if wedge_filter:
-        source_ids = source_ids[wedge_values[source_ids] == (wedge_filter == "1")]
-    if line_filter:
-        source_ids = source_ids[line_values[source_ids] == (line_filter == "1")]
-    if nbursts_filter:
-        source_ids = source_ids[nbursts_values[source_ids] == (nbursts_filter == "1")]
+    if not error and ra_min is not None:
+        source_ids = source_ids[np.isfinite(ra_values[source_ids]) & (ra_values[source_ids] >= ra_min)]
+    if not error and ra_max is not None:
+        source_ids = source_ids[np.isfinite(ra_values[source_ids]) & (ra_values[source_ids] <= ra_max)]
+    if not error and dec_min is not None:
+        source_ids = source_ids[np.isfinite(dec_values[source_ids]) & (dec_values[source_ids] >= dec_min)]
+    if not error and dec_max is not None:
+        source_ids = source_ids[np.isfinite(dec_values[source_ids]) & (dec_values[source_ids] <= dec_max)]
+    if not error and center_ra is not None and center_dec is not None:
+        radius_degrees = (radius_arcsec if radius_arcsec is not None else 60) / 3600
+        ra_radians = np.deg2rad(ra_values[source_ids])
+        dec_radians = np.deg2rad(dec_values[source_ids])
+        center_ra_radians = math.radians(center_ra)
+        center_dec_radians = math.radians(center_dec)
+        cos_separation = (
+            np.sin(dec_radians) * math.sin(center_dec_radians)
+            + np.cos(dec_radians) * math.cos(center_dec_radians)
+            * np.cos(ra_radians - center_ra_radians)
+        )
+        separation_degrees = np.rad2deg(np.arccos(np.clip(cos_separation, -1, 1)))
+        source_ids = source_ids[
+            np.isfinite(separation_degrees) & (separation_degrees <= radius_degrees)
+        ]
+    for bound in advanced_bounds:
+        if not error and bound["active"]:
+            values = np.ma.asarray(table[bound["column"]], dtype=float).filled(np.nan)
+            valid = np.isfinite(values[source_ids])
+            if bound["lower_value"] is not None:
+                valid &= values[source_ids] >= bound["lower_value"]
+            if bound["upper_value"] is not None:
+                valid &= values[source_ids] <= bound["upper_value"]
+            source_ids = source_ids[valid]
+    if category_filter:
+        is_agn = wedge_values | line_values | (bpt_values == "AGN")
+        is_starforming = bpt_values == "STARFORMING"
+        is_composite = bpt_values == "COMPOSITE"
+        is_liner = bpt_values == "LINER"
+        category_matches = np.zeros(len(table), dtype=bool)
+        if "agn" in category_filter:
+            category_matches |= is_agn
+        if "starforming" in category_filter:
+            category_matches |= is_starforming
+        if "composite" in category_filter:
+            category_matches |= is_composite
+        if "liner" in category_filter:
+            category_matches |= is_liner
+        source_ids = source_ids[category_matches[source_ids]]
+    if agn_method_filter:
+        method_matches = np.zeros(len(table), dtype=bool)
+        if "wedge" in agn_method_filter:
+            method_matches |= wedge_values
+        if "line" in agn_method_filter:
+            method_matches |= line_values
+        if "optical" in agn_method_filter:
+            method_matches |= bpt_values == "AGN"
+        source_ids = source_ids[method_matches[source_ids]]
+    if len(type_filter) == 1:
+        is_type1 = type1_values[source_ids]
+        source_ids = source_ids[is_type1 if type_filter[0] == "1" else ~is_type1]
+    if len(nbursts_filter) == 1:
+        source_ids = source_ids[nbursts_values[source_ids] == (nbursts_filter[0] == "1")]
 
+    has_search_criteria = bool(
+        query or any(bound_texts.values()) or category_filter or agn_method_filter
+        or type_filter or nbursts_filter or center_ra is not None
+        or any(bound["lower"] or bound["upper"] for bound in advanced_bounds)
+    )
+    map_result_ids = (
+        [int(source_id) for source_id in source_ids]
+        if has_search_criteria and not error else []
+    )
+    if request.args.get("format") == "json":
+        return Response(
+            json.dumps({"ids": map_result_ids, "total": len(map_result_ids), "error": error}),
+            mimetype="application/json",
+        )
     total = 0 if error else len(source_ids)
     page_size = 50
     try:
@@ -583,19 +916,50 @@ def source_search():
         start = (page - 1) * page_size
         page_ids = source_ids[start:start + page_size]
         fits_by_name = get_fit_sources()
-        rows = [{
-            "id": int(source_id),
-            "name": _cache["names"][source_id],
-            "ra": float(table["ra"][source_id]),
-            "dec": float(table["dec"][source_id]),
-            "luminosity": float(luminosities[source_id]) if math.isfinite(luminosities[source_id]) else None,
-            "redshift": float(redshifts[source_id]) if math.isfinite(redshifts[source_id]) else None,
-            "bpt": bpt_values[source_id] or None,
-            "wedge": bool(wedge_values[source_id]),
-            "line": bool(line_values[source_id]),
-            "has_fit": fits_by_name.get(_cache["names"][source_id], (False, None, None, False, None))[0],
-            "has_nbursts": bool(nbursts_values[source_id]),
-        } for source_id in page_ids]
+        rows = []
+        for source_id in page_ids:
+            name = _cache["names"][source_id]
+            fit = fits_by_name.get(name, (False, None, None, False, None))
+            row = {
+                "id": int(source_id),
+                "name": name,
+                "ra": float(table["ra"][source_id]),
+                "dec": float(table["dec"][source_id]),
+                "luminosity": float(luminosities[source_id]) if math.isfinite(luminosities[source_id]) else None,
+                "redshift": float(redshifts[source_id]) if math.isfinite(redshifts[source_id]) else None,
+                "bpt": bpt_values[source_id] or None,
+                "wedge": bool(wedge_values[source_id]),
+                "line": bool(line_values[source_id]),
+                "has_fit": fit[0],
+                "has_nbursts": bool(nbursts_values[source_id]),
+            }
+            display_values = {}
+            for column in selected_columns:
+                if column == "name":
+                    value = name or "—"
+                elif column == "CSC_b_lum":
+                    value = f"{luminosities[source_id]:.4e}" if math.isfinite(luminosities[source_id]) else "—"
+                elif column == "Rec_Z":
+                    value = f"{redshifts[source_id]:.5g}" if math.isfinite(redshifts[source_id]) else "—"
+                elif column == "BPT_CLASS":
+                    value = bpt_values[source_id] or "—"
+                elif column == "IR_AGN_wedge":
+                    value = "Yes" if wedge_values[source_id] else "No"
+                elif column == "IR_AGN_line":
+                    value = "Yes" if line_values[source_id] else "No"
+                elif column == "has_spectral_fit":
+                    value = "Yes" if fit[0] else "No"
+                elif column == "has_NBURSTS_file":
+                    value = "Yes" if nbursts_values[source_id] else "No"
+                elif column == "NBURSTS_file":
+                    value = fit[4] or "—"
+                elif column == "spectral_fit_source":
+                    value = fit[1] or "—"
+                else:
+                    value = display_value(column, table[column][source_id])
+                display_values[column] = value
+            row["display_values"] = display_values
+            rows.append(row)
     else:
         rows = []
 
@@ -603,15 +967,38 @@ def source_search():
     query_args = {
         "q": query, "lum_min": min_text, "lum_max": max_text,
         "redshift_min": redshift_min_text, "redshift_max": redshift_max_text, "sort": sort,
-        "dir": "desc" if descending else "asc", "bpt": bpt_filter,
-        "wedge": wedge_filter, "line": line_filter, "nbursts": nbursts_filter,
+        "ra_min": ra_min_text, "ra_max": ra_max_text, "dec_min": dec_min_text,
+        "dec_max": dec_max_text, "advanced": "1" if advanced else "",
+        "ra": center_ra_text, "dec": center_dec_text, "radius_arcsec": radius_text,
+        "embedded": "1" if embedded else "",
+        "highlight_id": highlight_id if highlight_id is not None else "",
+        "dir": "desc" if descending else "asc", "category": category_filter,
+        "agn_method": agn_method_filter, "type1": type_filter, "nbursts": nbursts_filter,
+        "columns_present": "1", "column": selected_columns,
     }
+    for bound in advanced_bounds:
+        if bound["lower"]:
+            query_args[bound["lower_key"]] = bound["lower"]
+        if bound["upper"]:
+            query_args[bound["upper_key"]] = bound["upper"]
     return render_template(
-        "source_search.html", rows=rows, total=total, page=page, pages=pages, bpt_classes=bpt_classes,
+        "source_search.html", rows=rows, total=total, page=page, pages=pages,
+        bpt_classes=bpt_classes, numeric_columns=numeric_columns,
         query=query, lum_min=min_text, lum_max=max_text, redshift_min=redshift_min_text,
         redshift_max=redshift_max_text, sort=sort, error=error,
-        query_args=query_args, descending=descending, bpt_filter=bpt_filter,
-        wedge_filter=wedge_filter, line_filter=line_filter, nbursts_filter=nbursts_filter,
+        query_args=query_args, descending=descending, category_filter=category_filter,
+        agn_method_filter=agn_method_filter, type_filter=type_filter,
+        nbursts_filter=nbursts_filter,
+        ra_min=ra_min_text, ra_max=ra_max_text, dec_min=dec_min_text, dec_max=dec_max_text,
+        center_ra=center_ra_text, center_dec=center_dec_text, radius_arcsec=radius_text,
+        advanced=advanced, advanced_bounds=advanced_bounds,
+        longform_groups=longform_field_groups(advanced_bounds, table.colnames),
+        selected_columns=selected_columns,
+        result_columns=result_columns,
+        result_column_labels=result_column_labels,
+        embedded=embedded, highlight_id=highlight_id,
+        map_result_ids=map_result_ids,
+        reset_url=url_for("source_search", embedded="1" if embedded else None),
     )
 
 
@@ -632,7 +1019,12 @@ def about():
 
 @app.route("/skyviewer")
 def skyviewer():
-    return render_template("skyviewer.html", signed_in="imbh_uid" in session)
+    return render_template(
+        "skyviewer.html",
+        signed_in="imbh_uid" in session,
+        advanced_url=url_for("source_search"),
+        login_url=url_for("imbh.login", next=url_for("source_search")),
+    )
 
 @app.route("/about/credits")
 def credits(): 
@@ -764,9 +1156,28 @@ def contact():
 
 @app.route("/api/data")
 def api_data():
-    response = jsonify(read_data())
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    signed_in = "imbh_uid" in session
+    key = (
+        DATA_FILE.stat().st_mtime_ns,
+        SPECTRAL_DB.stat().st_mtime_ns if signed_in and SPECTRAL_DB.exists() else None,
+        signed_in,
+    )
+    if _api_data_cache["key"] != key:
+        body = app.json.dumps(read_data()).encode("utf-8")
+        _api_data_cache.update(
+            key=key,
+            body=body,
+            gzip_body=gzip.compress(body, compresslevel=6, mtime=0),
+        )
+    compressed = request.accept_encodings["gzip"] > 0
+    headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+    if compressed:
+        headers["Content-Encoding"] = "gzip"
+    return Response(
+        _api_data_cache["gzip_body"] if compressed else _api_data_cache["body"],
+        mimetype="application/json",
+        headers=headers,
+    )
 
 
 if __name__ == "__main__":

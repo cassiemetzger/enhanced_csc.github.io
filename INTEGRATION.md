@@ -1,7 +1,7 @@
 # Adding sign-in and source search to the enhanced-CSC site
 
 The authentication and account-approval routes are a Flask **blueprint** mounted at `/imbh`.
-The full-catalog source search is provided by the main application at `/sources`.
+The main application provides compact, sign-in-protected search controls in the sky viewer where the previous overplot controls appeared. They filter by source name, RA/Dec and radius, catalog classifications, AGN method, Type 1/2 candidate flag, and NBURSTS-file availability; matches are highlighted on the sky viewer. The **Long form search** link opens the full-catalog search at `/sources`, with numeric fields grouped by Chandra, WISE, AGNDB, SDSS (including LEGACY), DESI, and PanSTARRS. Long-form result columns are selectable; defaults are source name, Chandra coordinates, luminosity, redshift, BPT class, IR AGN flags, and spectral-fit availability.
 
 ## What changes in your project
 
@@ -10,7 +10,7 @@ your_project/
 ├── app.py                      ← main catalog, source search and authentication setup
 ├── templates/
 │   ├── index.html              ← source search and downloads menu entries
-│   └── source_search.html      ← full-catalog name, luminosity, and redshift filters
+│   └── source_search.html      ← full-catalog filters, grouped bounds, and selectable result columns
 ├── imbh/                       ← authentication and account approval
 └── data/                              ← local catalog cache (or use Cloudflare R2)
 ```
@@ -92,11 +92,16 @@ reloads the supplement when it changes. Signed-in source pages show the fit meas
 source provenance, and the sky viewer can highlight fitted sources with its **Spectral fit** overlay.
 Under **Data Access → Main Catalog Downloads**, users can download the full FITS catalog and the
 separate SQLite spectral-fit supplement, or a full CSV with BPT, IR-AGN wedge/line, and NBURSTS-file
-fields. **Search Sources** searches the complete FITS catalog by name and supports X-ray luminosity,
-redshift (`Rec_Z`), BPT, IR-AGN wedge/line, and NBURSTS-file filters. The result columns can be sorted individually.
+fields. **Search Sources** searches the complete FITS catalog by name, RA/Dec and luminosity/redshift bounds,
+with grouped AGN (IR wedge, IR line, or optical BPT AGN), star-forming, composite, and LINER filters,
+plus Type 1-candidate / not-Type-1 filtering from `type1_candidate` and NBURSTS-file filtering.
+Long form search exposes lower/upper bounds for every
+scalar numeric FITS column and an expanded results table with all base-catalog and spectral metadata fields.
+The standard result columns can be sorted individually.
 
 ## How it links with the rest of the site
 * Menu: **Data Access → Search Sources (sign in)**.
+* The home page places the catalog search beneath the sky viewer for signed-in users; visitors who are signed out see a sign-in prompt instead.
 * Source search covers all rows in `CSC_AGN_prepared.fits`; luminosity and redshift bounds filter the results.
 
 ## Public sky viewer and sign-in boundary

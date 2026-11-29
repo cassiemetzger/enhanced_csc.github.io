@@ -2,109 +2,364 @@
 {% block title %}Search sources | enhanced CSC{% endblock %}
 {% block head %}
 <style>
-  .source-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 20px 0; }
-  .source-filters label { display: grid; gap: 4px; color: var(--muted); font-size: 14px; }
-  .source-filters input, .source-filters select {
-    background: var(--panel); color: var(--ink); border: 1px solid var(--line);
-    border-radius: 6px; padding: 8px 10px; font: inherit;
+  .search-page { max-width: 1440px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 40px) 48px; }
+  .search-page h1 { margin-bottom: 6px; }
+  .search-intro { color: var(--muted); margin-top: 0; }
+  .search-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: clamp(16px, 2.5vw, 28px); margin: 22px 0; }
+  .field-label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .search-card input[type="text"], .search-card input[type="number"] {
+    box-sizing: border-box; min-width: 0; width: 100%; background: var(--bg, #10141d);
+    color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: inherit;
   }
-  .source-results { width: 100%; border-collapse: collapse; font-size: 14px; }
-  .source-results th, .source-results td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
-  .source-results .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .search-card select { width: 100%; box-sizing: border-box; background: var(--bg, #10141d); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: inherit; }
+  .quick-search .quick-coordinates { display: grid; grid-template-columns: repeat(3, minmax(140px, 1fr)); gap: 14px; margin: 20px 0 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+  .quick-search .quick-coordinates legend { padding: 0 6px; color: var(--ink); font-size: 14px; font-weight: 650; }
+  .name-field input { min-height: 48px; font-size: 17px; }
+  .search-grid { display: grid; grid-template-columns: repeat(4, minmax(130px, 1fr)); gap: 14px; margin-top: 18px; }
+  .range-group { display: grid; gap: 7px; }
+  .range-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .range-inputs input { min-width: 0; }
+  .filter-section { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 18px; }
+  .filter-section h2, .advanced-panel h2 { font-size: 16px; margin: 0 0 11px; }
+  .filter-groups { display: grid; grid-template-columns: repeat(4, minmax(170px, 1fr)); gap: 14px; }
+  .filter-group { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .filter-group h3 { font-size: 13px; margin: 0 0 9px; }
+  .check-list { display: flex; flex-wrap: wrap; gap: 7px; }
+  .check-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 9px; color: var(--ink); font-size: 13px; cursor: pointer; }
+  .check-pill input { accent-color: #8a71c6; margin: 0; }
+  .search-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  .advanced-link { margin: 16px 0 0; }
+  .advanced-panel { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
+  .advanced-panel summary, .longform-catalog summary, .longform-section summary { cursor: pointer; font-weight: 650; color: var(--ink); }
+  .longform-catalog { margin: 14px 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .longform-catalog > summary { font-size: 15px; }
+  .longform-section { margin: 12px 0 0 12px; border-left: 2px solid var(--line); padding: 8px 0 8px 14px; }
+  .longform-section > summary { font-size: 13px; }
+  .advanced-help { color: var(--muted); font-size: 13px; }
+  .advanced-tools { position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 10px 0; }
+  .advanced-tools input { max-width: 420px; }
+  .advanced-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; max-height: 440px; overflow: auto; padding: 4px; }
+  .advanced-bound { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(70px, .8fr) minmax(70px, .8fr); gap: 6px; align-items: center; }
+  .advanced-bound label { overflow-wrap: anywhere; font-size: 12px; color: var(--muted); }
+  .advanced-bound input { min-width: 0; width: 100%; box-sizing: border-box; }
+  .advanced-bound .bound-column { display: flex; align-items: center; gap: 6px; }
+  .advanced-bound .bound-column input, .column-option input { width: auto; accent-color: #8a71c6; }
+  .column-picker { margin: 8px 0 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; }
+  .column-picker legend { padding: 0 5px; font-size: 13px; font-weight: 650; color: var(--ink); }
+  .column-picker-grid { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+  .column-option { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink); }
+  .result-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .source-results { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .source-results th, .source-results td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  .source-results th { position: sticky; top: 0; z-index: 1; background: var(--panel); white-space: nowrap; }
+  .source-results .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .source-results .source-cell { min-width: 230px; }
+  .source-name { display: inline-block; font-size: 15px; font-weight: 650; }
+  .source-results tr.skyviewer-highlight { background: rgba(244, 211, 94, .16); }
+  .source-results tr.skyviewer-highlight td:first-child { box-shadow: inset 3px 0 #f4d35e; }
+  .skyviewer-query-status { padding: 10px 12px; border: 1px solid #f4d35e; border-radius: 8px; color: var(--ink); background: rgba(244, 211, 94, .1); }
+  .source-coords { display: flex; gap: 10px; color: var(--muted); font-size: 12px; margin-top: 4px; white-space: nowrap; }
   .source-pager { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 20px; }
+  .advanced-table th, .advanced-table td { white-space: nowrap; }
+  .tablewrap { overflow: auto; max-height: 72vh; }
+  @media (max-width: 850px) {
+    .search-grid { grid-template-columns: repeat(2, minmax(130px, 1fr)); }
+    .filter-groups { grid-template-columns: repeat(2, minmax(150px, 1fr)); }
+    .quick-search .quick-coordinates { grid-template-columns: repeat(2, minmax(130px, 1fr)); }
+  }
+  @media (max-width: 520px) {
+    .search-grid, .filter-groups { grid-template-columns: 1fr; }
+    .quick-search .quick-coordinates { grid-template-columns: 1fr; }
+    .source-coords { flex-direction: column; gap: 1px; }
+  }
+  {% if embedded %}
+  body > header, body > footer, #scrim, #drawer { display: none !important; }
+  body { min-height: 0; }
+  .search-page { padding: 18px 12px 28px; }
+  .tablewrap { max-height: 620px; }
+  {% endif %}
 </style>
 {% endblock %}
 {% block content %}
-<main>
+<main class="search-page">
+  {% if embedded %}
   <h1>Search sources</h1>
-  <p>Search the full CSC AGN catalog by source name, X-ray luminosity, redshift, and catalog classifications.</p>
+  <p class="search-intro">Filter the catalog and highlight matching sources on the skyviewer.</p>
+  <form method="get" class="search-card quick-search" id="source-search-form">
+    <input type="hidden" name="embedded" value="1">
+    <label class="field-label name-field">Source name
+      <input type="text" name="q" placeholder="Enter all or part of a source name" value="{{ query }}">
+    </label>
 
-  <form method="get" class="source-filters">
-    <input name="q" placeholder="Source name" value="{{ query }}">
-    <label>L<sub>X</sub> min (erg/s)
-      <input type="number" name="lum_min" min="0" step="any" placeholder="No minimum" value="{{ lum_min }}">
-    </label>
-    <label>L<sub>X</sub> max (erg/s)
-      <input type="number" name="lum_max" min="0" step="any" placeholder="No maximum" value="{{ lum_max }}">
-    </label>
-    <label>Redshift min
-      <input type="number" name="redshift_min" step="any" placeholder="No minimum" value="{{ redshift_min }}">
-    </label>
-    <label>Redshift max
-      <input type="number" name="redshift_max" step="any" placeholder="No maximum" value="{{ redshift_max }}">
-    </label>
-    <label>BPT classification
-      <select name="bpt">
-        <option value="">All classifications</option>
-        {% for classification in bpt_classes %}
-          <option value="{{ classification }}" {{ 'selected' if bpt_filter == classification }}>{{ classification }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    {% for key, label, value in [
-      ('wedge', 'IR AGN (wedge)', wedge_filter),
-      ('line', 'IR AGN (line)', line_filter),
-      ('nbursts', 'NBURSTS file', nbursts_filter)
-    ] %}
-    <label>{{ label }}
-      <select name="{{ key }}">
-        <option value="">Any</option>
-        <option value="1" {{ 'selected' if value == '1' }}>Yes</option>
-        <option value="0" {{ 'selected' if value == '0' }}>No</option>
-      </select>
-    </label>
-    {% endfor %}
-    <input type="hidden" name="sort" value="{{ sort }}">
-    <input type="hidden" name="dir" value="{{ 'desc' if descending else 'asc' }}">
-    <button class="btn primary">Search</button>
-    <a class="btn" href="{{ url_for('source_search') }}">Reset</a>
-    <a class="btn" href="{{ url_for('download_catalog_csv') }}">Download full catalog (CSV)</a>
+    <fieldset class="quick-coordinates">
+      <legend>Search around coordinates</legend>
+      <label class="field-label">RA (degrees)
+        <input type="number" step="any" min="0" max="359.999999" name="ra" value="{{ center_ra }}" placeholder="e.g. 10.68">
+      </label>
+      <label class="field-label">Dec (degrees)
+        <input type="number" step="any" min="-90" max="90" name="dec" value="{{ center_dec }}" placeholder="e.g. 41.27">
+      </label>
+      <label class="field-label">Radius (arcseconds)
+        <input type="number" step="any" min="0.001" max="648000" name="radius_arcsec" value="{{ radius_arcsec }}" placeholder="60">
+      </label>
+    </fieldset>
+    <p class="advanced-help">When coordinates are entered, the default search radius is 60 arcseconds.</p>
+
+    <section class="filter-section" aria-labelledby="quick-classification-title">
+      <h2 id="quick-classification-title">Classifications</h2>
+      <div class="filter-groups">
+        <div class="filter-group">
+          <label class="field-label" for="quick-category">Source category</label>
+          <select id="quick-category" name="category">
+            <option value="">All categories</option>
+            {% for value, label in [
+              ('agn', 'AGN (any method)'),
+              ('starforming', 'Star-forming (BPT)'),
+              ('composite', 'Composite (BPT)'),
+              ('liner', 'LINER (BPT)')
+            ] %}
+              <option value="{{ value }}" {{ 'selected' if value in category_filter }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <p class="advanced-help">AGN includes IR wedge, IR line, or optical BPT classification.</p>
+        </div>
+        <div class="filter-group" id="quick-agn-methods">
+          <h3>AGN identification</h3>
+          <p class="advanced-help">Optional methods to include for AGN.</p>
+          <div class="check-list">
+            {% for value, label in [('wedge', 'IR (wedge)'), ('line', 'IR (line)'), ('optical', 'Optical (BPT)')] %}
+              <label class="check-pill"><input type="checkbox" name="agn_method" value="{{ value }}" {{ 'checked' if value in agn_method_filter }}> {{ label }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="filter-group">
+          <label class="field-label" for="quick-type">AGN type</label>
+          <select id="quick-type" name="type1">
+            <option value="">Any type</option>
+            <option value="1" {{ 'selected' if '1' in type_filter }}>Type 1 candidate</option>
+            <option value="2" {{ 'selected' if '2' in type_filter }}>Type 2 / not Type 1</option>
+          </select>
+          <p class="advanced-help">Based on the catalog’s <code>type1_candidate</code> flag.</p>
+        </div>
+        <div class="filter-group">
+          <label class="field-label" for="quick-nbursts">NBURSTS spectral-fit file</label>
+          <select id="quick-nbursts" name="nbursts">
+            <option value="">Any</option>
+            <option value="1" {{ 'selected' if '1' in nbursts_filter }}>Has NBURSTS file</option>
+            <option value="0" {{ 'selected' if '0' in nbursts_filter }}>No NBURSTS file</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <div class="search-actions">
+      <button class="btn primary" type="submit">Search sources</button>
+      <a class="btn" href="{{ reset_url }}">Reset</a>
+      <a class="btn" href="{{ url_for('source_search') }}" target="_top">Long form search</a>
+    </div>
   </form>
 
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-  <p>{{ total }} sources match.</p>
-  <div class="tablewrap">
-    <table class="source-results">
-      <thead>
-        <tr>
-          {% for key, label in [
-            ('name', 'Source'), ('luminosity', 'L_X (erg/s)'), ('redshift', 'Redshift'),
-            ('bpt', 'BPT classification'),
-            ('wedge', 'IR AGN (wedge)'), ('line', 'IR AGN (line)'), ('nbursts', 'NBURSTS file')
-          ] %}
-            {% set next_dir = 'asc' if sort == key and descending else 'desc' %}
-            {% if sort != key %}{% set next_dir = 'asc' %}{% endif %}
-            <th>
-              <a href="{{ url_for('source_search', **dict(query_args, sort=key, dir=next_dir, page=1)) }}">
-                {{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}
-              </a>
-            </th>
-          {% endfor %}
-          <th>RA (deg)</th><th>Dec (deg)</th><th>Spectral fit</th>
-        </tr>
-      </thead>
-      <tbody>
-      {% for row in rows %}
-        <tr>
-          <td><a href="{{ url_for('source_by_id', source_id=row.id) }}">{{ row.name }}</a></td>
-          <td class="num">{{ '%.4e' % row.luminosity if row.luminosity is not none else '—' }}</td>
-          <td class="num">{{ '%.5g' % row.redshift if row.redshift is not none else '—' }}</td>
-          <td>{{ row.bpt or '—' }}</td>
-          <td>{{ 'Yes' if row.wedge else 'No' }}</td>
-          <td>{{ 'Yes' if row.line else 'No' }}</td>
-          <td>{{ 'Yes' if row.has_nbursts else 'No' }}</td>
-          <td class="num">{{ '%.5f' % row.ra }}</td>
-          <td class="num">{{ '%.5f' % row.dec }}</td>
-          <td>{{ 'Yes' if row.has_fit else 'No' }}</td>
-        </tr>
-      {% else %}
-        <tr><td colspan="10">No sources match these filters.</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  <p class="skyviewer-query-status" role="status">
+    {% if map_result_ids %}
+      {{ total }} matching sources highlighted in cyan on the skyviewer above.
+    {% elif error %}
+      Correct the search criteria to highlight matching sources.
+    {% else %}
+      {{ total }} sources match. Select one or more criteria to highlight sources on the skyviewer.
+    {% endif %}
+  </p>
+  {% else %}
+  <h1>Search sources</h1>
+  <p class="search-intro">Find sources in the full CSC AGN catalog and refine by position, classification, or measured quantities.</p>
 
-  <div class="source-pager">
+  <form method="get" class="search-card" id="source-search-form">
+    <label class="field-label name-field">Source name
+      <input type="text" name="q" placeholder="Enter all or part of a source name" value="{{ query }}">
+    </label>
+
+    <div class="search-grid">
+      {% for label, low_key, high_key, low_value, high_value, step in [
+        ('Right ascension (deg)', 'ra_min', 'ra_max', ra_min, ra_max, 'any'),
+        ('Declination (deg)', 'dec_min', 'dec_max', dec_min, dec_max, 'any'),
+        ('X-ray luminosity (erg/s)', 'lum_min', 'lum_max', lum_min, lum_max, 'any'),
+        ('Redshift', 'redshift_min', 'redshift_max', redshift_min, redshift_max, 'any')
+      ] %}
+      <div class="range-group">
+        <span class="field-label">{{ label }}</span>
+        <div class="range-inputs">
+          <input type="number" step="{{ step }}" name="{{ low_key }}" aria-label="{{ label }} minimum" placeholder="Min" value="{{ low_value }}">
+          <input type="number" step="{{ step }}" name="{{ high_key }}" aria-label="{{ label }} maximum" placeholder="Max" value="{{ high_value }}">
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <section class="filter-section" aria-labelledby="classification-title">
+      <h2 id="classification-title">Source classifications</h2>
+      <div class="filter-groups">
+        <div class="filter-group">
+          <h3>Source category</h3>
+          <p class="advanced-help">AGN includes a source flagged by the IR wedge, IR line, or optical BPT AGN classification. Multiple selections are combined.</p>
+          <div class="check-list">
+            {% for value, label in [
+              ('agn', 'AGN (any method)'),
+              ('starforming', 'Star-forming (BPT)'),
+              ('composite', 'Composite (BPT)'),
+              ('liner', 'LINER (BPT)')
+            ] %}
+              <label class="check-pill"><input type="checkbox" name="category" value="{{ value }}" {{ 'checked' if value in category_filter }}> {{ label }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="filter-group">
+          <h3>AGN identification</h3>
+          <p class="advanced-help">Select one or more AGN methods. These refine the category filter when one is selected.</p>
+          <div class="check-list">
+            {% for value, label in [
+              ('wedge', 'IR AGN: wedge'),
+              ('line', 'IR AGN: line'),
+              ('optical', 'Optical AGN: BPT')
+            ] %}
+              <label class="check-pill"><input type="checkbox" name="agn_method" value="{{ value }}" {{ 'checked' if value in agn_method_filter }}> {{ label }}</label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="filter-group">
+          <h3>AGN type</h3>
+          <p class="advanced-help">From the catalog’s <code>type1_candidate</code> flag. Type 2 here means not marked as a Type 1 candidate.</p>
+          <div class="check-list">
+            <label class="check-pill"><input type="checkbox" name="type1" value="1" {{ 'checked' if '1' in type_filter }}> Type 1 candidate</label>
+            <label class="check-pill"><input type="checkbox" name="type1" value="2" {{ 'checked' if '2' in type_filter }}> Type 2 / not Type 1</label>
+          </div>
+        </div>
+        <div class="filter-group">
+          <h3>NBURSTS file</h3>
+          <div class="check-list">
+            <label class="check-pill"><input type="checkbox" name="nbursts" value="1" {{ 'checked' if '1' in nbursts_filter }}> Yes</label>
+            <label class="check-pill"><input type="checkbox" name="nbursts" value="0" {{ 'checked' if '0' in nbursts_filter }}> No</label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <input type="hidden" name="advanced" id="advanced-flag" value="{{ '1' if advanced else '' }}">
+    {% if embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+    <input type="hidden" name="highlight_id" id="highlight-source-id" value="{{ highlight_id if highlight_id is not none else '' }}">
+    <input type="hidden" name="sort" value="{{ sort }}">
+    <input type="hidden" name="dir" value="{{ 'desc' if descending else 'asc' }}">
+    <div class="search-actions">
+      <button class="btn primary" type="submit">Search sources</button>
+      <a class="btn" href="{{ reset_url }}">Reset</a>
+      <a class="btn" href="{{ url_for('download_catalog_csv') }}">Download full catalog (CSV)</a>
+    </div>
+
+    <details class="advanced-panel" id="advanced-panel" {% if advanced %}open{% endif %}>
+      <summary>Long form search · {{ numeric_columns|length }} numeric catalog quantities</summary>
+      <h2>Numeric bounds</h2>
+      <p class="advanced-help">Set a minimum, maximum, or both for any numeric catalog column. Sources without a finite value are excluded when a bound is set. Bounds combine with the basic filters above.</p>
+      <div class="advanced-tools">
+        <input type="search" id="quantity-search" placeholder="Find a quantity by column name" aria-label="Filter advanced quantity fields">
+      </div>
+      <input type="hidden" name="columns_present" value="1">
+      <fieldset class="column-picker">
+        <legend>Default and derived columns</legend>
+        <div class="column-picker-grid">
+          {% for column in result_columns if column.key in ['name', 'BPT_CLASS', 'IR_AGN_wedge', 'IR_AGN_line', 'has_spectral_fit', 'has_NBURSTS_file', 'NBURSTS_file', 'spectral_fit_source'] %}
+          <label class="column-option" data-quantity="{{ column.label|lower }}">
+            <input type="checkbox" name="column" value="{{ column.key }}" {{ 'checked' if column.key in selected_columns }}>
+            {{ column.label }}
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="longform-groups" id="longform-groups">
+        {% for group in longform_groups %}
+        <details class="longform-catalog" data-longform-group>
+          <summary>{{ group.name }}</summary>
+          {% for section in group.sections %}
+          <details class="longform-section" data-longform-section>
+            <summary>{{ section.name }}</summary>
+            <div class="advanced-grid">
+              {% for bound in section.bounds %}
+              <div class="advanced-bound" data-quantity="{{ bound.column|lower }}">
+                <div class="bound-column">
+                  <input type="checkbox" name="column" value="{{ bound.column }}" {{ 'checked' if bound.column in selected_columns }}>
+                  <label for="{{ bound.lower_key }}">{{ result_column_labels[bound.column] }}</label>
+                </div>
+                <input id="{{ bound.lower_key }}" type="number" step="any" name="{{ bound.lower_key }}" value="{{ bound.lower }}" placeholder="Min" aria-label="{{ bound.column }} minimum">
+                <input type="number" step="any" name="{{ bound.upper_key }}" value="{{ bound.upper }}" placeholder="Max" aria-label="{{ bound.column }} maximum">
+              </div>
+              {% endfor %}
+              {% for column in section.columns if column not in numeric_columns and column not in ['name', 'BPT_CLASS', 'IR_AGN_wedge', 'IR_AGN_line', 'has_spectral_fit', 'has_NBURSTS_file', 'NBURSTS_file', 'spectral_fit_source'] %}
+              <label class="column-option" data-quantity="{{ column|lower }}">
+                <input type="checkbox" name="column" value="{{ column }}" {{ 'checked' if column in selected_columns }}>
+                {{ result_column_labels[column] }}
+              </label>
+              {% endfor %}
+            </div>
+          </details>
+          {% endfor %}
+        </details>
+        {% endfor %}
+      </div>
+    </details>
+  </form>
+
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <section aria-labelledby="results-title">
+    {% if embedded and highlight_id is not none %}
+    <p class="skyviewer-query-status" role="status">Highlighted source queried from the sky viewer. Other search filters were cleared to show this source.</p>
+    {% endif %}
+    {% if embedded and map_result_ids %}
+    <p class="skyviewer-query-status" role="status">{{ map_result_ids|length }} matching sources highlighted in cyan on the skyviewer above.</p>
+    {% endif %}
+    <div class="result-heading">
+      <h2 id="results-title">{{ total }} sources match</h2>
+      {% if advanced %}<p class="advanced-help">Long form results show every catalog field and spectral-fit metadata.</p>{% endif %}
+    </div>
+    <div class="tablewrap">
+      <table class="source-results {{ 'advanced-table' if advanced else '' }}">
+        <thead>
+          <tr>
+          {% for column in result_columns %}
+            {% set sort_key = {
+              'name': 'name', 'CSC_b_lum': 'luminosity', 'Rec_Z': 'redshift',
+              'BPT_CLASS': 'bpt', 'IR_AGN_wedge': 'wedge', 'IR_AGN_line': 'line',
+              'has_NBURSTS_file': 'nbursts'
+            }.get(column.key) %}
+            {% if sort_key %}
+              {% set next_dir = 'asc' if sort == sort_key and descending else 'desc' %}
+              {% if sort != sort_key %}{% set next_dir = 'asc' %}{% endif %}
+              <th><a href="{{ url_for('source_search', **dict(query_args, sort=sort_key, dir=next_dir, page=1)) }}">
+                {{ column.label }}{% if sort == sort_key %} {{ '▼' if descending else '▲' }}{% endif %}
+              </a></th>
+            {% else %}
+              <th>{{ column.label }}</th>
+            {% endif %}
+          {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+        {% for row in rows %}
+          <tr{% if highlight_id == row.id %} class="skyviewer-highlight" id="highlighted-source" aria-current="true"{% endif %}>
+            {% for column in result_columns %}
+            {% if column.key == 'name' %}
+              <td class="source-cell"><a class="source-name" href="{{ url_for('source_by_id', source_id=row.id) }}">{{ row.display_values[column.key] }}</a></td>
+            {% else %}
+              <td>{{ row.display_values[column.key] }}</td>
+            {% endif %}
+            {% endfor %}
+          </tr>
+        {% else %}
+          <tr><td colspan="{{ result_columns|length if result_columns else 1 }}">No sources match these filters.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <nav class="source-pager" aria-label="Search result pages">
     {% if page > 1 %}
       <a class="btn small" href="{{ url_for('source_search', **dict(query_args, page=page-1)) }}">‹ Prev</a>
     {% endif %}
@@ -112,6 +367,76 @@
     {% if page < pages %}
       <a class="btn small" href="{{ url_for('source_search', **dict(query_args, page=page+1)) }}">Next ›</a>
     {% endif %}
-  </div>
+  </nav>
+  {% endif %}
 </main>
+<script>
+  const searchFrame = {{ 'true' if embedded else 'false' }};
+  const sourceSearchForm = document.getElementById('source-search-form');
+  const mapResultIds = {{ map_result_ids|tojson }};
+  if (searchFrame) {
+    window.addEventListener('message', event => {
+      if (event.origin !== location.origin || event.source !== window.parent) return;
+      const message = event.data;
+      if (!message || message.type !== 'csc-agn-source-query' ||
+          !Number.isInteger(message.id) || message.id < 0 ||
+          typeof message.name !== 'string' || !message.name.trim()) return;
+
+      sourceSearchForm.querySelectorAll('input, select').forEach(field => {
+        if (field.name === 'q' || field.name === 'embedded') return;
+        if (field.type === 'checkbox' || field.type === 'radio') field.checked = false;
+        else field.value = '';
+      });
+      sourceSearchForm.querySelector('[name="q"]').value = message.name;
+      sourceSearchForm.requestSubmit();
+    });
+    const categorySelect = document.getElementById('quick-category');
+    const agnMethods = document.getElementById('quick-agn-methods');
+    const updateAgnMethods = () => {
+      const isAgn = categorySelect.value === 'agn';
+      agnMethods.hidden = !isAgn;
+      if (!isAgn) {
+        agnMethods.querySelectorAll('input[type="checkbox"]').forEach(input => { input.checked = false; });
+      }
+    };
+    categorySelect.addEventListener('change', updateAgnMethods);
+    updateAgnMethods();
+    window.parent.postMessage({
+      type: 'csc-agn-search-results',
+      ids: mapResultIds
+    }, location.origin);
+  } else {
+    const clearSkyviewerHighlight = () => {
+      const highlightId = document.getElementById('highlight-source-id');
+      if (highlightId) highlightId.value = '';
+    };
+    if (sourceSearchForm) {
+      sourceSearchForm.addEventListener('input', clearSkyviewerHighlight);
+      sourceSearchForm.addEventListener('change', clearSkyviewerHighlight);
+    }
+  }
+
+  const highlightedSource = document.getElementById('highlighted-source');
+  if (highlightedSource) highlightedSource.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+  const advancedPanel = document.getElementById('advanced-panel');
+  const advancedFlag = document.getElementById('advanced-flag');
+  if (advancedPanel) {
+    advancedPanel.addEventListener('toggle', () => {
+      advancedFlag.value = advancedPanel.open ? '1' : '';
+    });
+    document.getElementById('quantity-search').addEventListener('input', event => {
+      const query = event.target.value.trim().toLowerCase();
+      for (const field of document.querySelectorAll('.advanced-bound, .column-option[data-quantity]')) {
+        field.hidden = !field.dataset.quantity.includes(query);
+      }
+      for (const section of document.querySelectorAll('[data-longform-section]')) {
+        section.hidden = !section.querySelector('.advanced-bound:not([hidden]), .column-option:not([hidden])');
+      }
+      for (const group of document.querySelectorAll('[data-longform-group]')) {
+        group.hidden = !group.querySelector('[data-longform-section]:not([hidden])');
+      }
+    });
+  }
+</script>
 {% endblock %}

@@ -10,13 +10,31 @@
   body { display: flex; flex-direction: column; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; }
   #sky { flex: 1; min-height: 0; }
-  button, input[type=text] { background: #1c2230; color: inherit; border: 1px solid #2f3a52;
-           border-radius: 6px; padding: 6px 12px; font: inherit; }
+  button, input[type=text], input[type=number], select { background: #1c2230; color: inherit; border: 1px solid #2f3a52;
+           border-radius: 6px; padding: 6px 10px; font: inherit; }
   button { cursor: pointer; }
   button:hover { background: #26304a; }
-  button:focus-visible, input:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; }
-  .flag { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; }
+  #map-search-controls { display: grid; gap: 9px; border-top: 1px solid #2b3342; }
+  .search-row, .search-filters, .search-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .search-row > label, .search-filters > label { display: inline-flex; align-items: center; gap: 6px; }
+  .search-row input[name=q] { flex: 1 1 190px; min-width: 150px; }
+  .search-filters { padding-top: 3px; }
+  .search-filters select { max-width: 210px; }
+  .search-filters fieldset { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin: 0; padding: 3px 8px; border: 1px solid #2f3a52; border-radius: 6px; }
+  .search-filters legend { padding: 0 4px; color: #98a2b3; font-size: 12px; }
+  .search-filters fieldset label { white-space: nowrap; }
+  .search-filters [hidden] { display: none; }
+  .search-actions { justify-content: flex-start; }
+  .search-actions .primary { border-color: #7084ff; background: #36467d; }
+  .search-actions a { color: #b8c5ff; }
+  #search-status { color: #98a2b3; }
+  #search-status.err { color: #ff8a80; }
+  .search-hint { color: #98a2b3; font-size: 12px; }
+  @media (max-width: 700px) {
+    .search-row > label, .search-filters > label, .search-filters select { flex: 1 1 140px; }
+    .search-filters fieldset { flex: 1 1 100%; flex-wrap: wrap; }
+  }
   #info { border-top: 1px solid #2b3342; padding: 10px 14px; max-height: 30vh; overflow: auto; color: #98a2b3; }
   #info .title { color: #e6e9ef; font-size: 16px; font-weight: 600; margin-bottom: 6px; }
   #info dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; }
@@ -43,18 +61,65 @@
   <span id="status">Loading data...</span>
 </div>
 {% if signed_in %}
-<div class="bar" id="flags">
-  <span>Overplot:</span>
-  <label class="flag"><input type="checkbox" id="chk-all" checked>
-    <span class="swatch" style="background:#8a71c6"></span>All sources</label>
-  <label class="flag"><input type="checkbox" id="chk-IR_AGN_wedge">
-    <span class="swatch" style="background:#8f1f08"></span>IR AGN (wedge) <span id="n-IR_AGN_wedge"></span></label>
-  <label class="flag"><input type="checkbox" id="chk-IR_AGN_line">
-    <span class="swatch" style="background:#dd9505"></span>IR AGN (line) <span id="n-IR_AGN_line"></span></label>
-  <label class="flag"><input type="checkbox" id="chk-Xray_AGN">
-    <span class="swatch" style="background:#6f00ff"></span>X-ray AGN <span id="n-Xray_AGN"></span></label>
-  <label class="flag"><input type="checkbox" id="chk-spectral-fit">
-    <span class="swatch" style="background:#f4d35e"></span>Spectral fit <span id="n-spectral-fit"></span></label>
+<div class="bar" id="map-search-controls">
+  <form id="map-search-form" action="/sources" method="get">
+    <div class="search-row">
+      <label>Source name
+        <input type="text" name="q" placeholder="Source name">
+      </label>
+      <label>RA (deg)
+        <input type="number" step="any" min="0" max="359.999999" name="ra" placeholder="RA">
+      </label>
+      <label>Dec (deg)
+        <input type="number" step="any" min="-90" max="90" name="dec" placeholder="Dec">
+      </label>
+      <label>Radius (arcsec)
+        <input type="number" step="any" min="0.001" max="648000" name="radius_arcsec" value="60">
+      </label>
+    </div>
+    <div class="search-filters">
+      <label>Source category
+        <select name="category" id="map-category">
+          <option value="">All categories</option>
+          <option value="agn">AGN (any method)</option>
+          <option value="starforming">Star-forming (BPT)</option>
+          <option value="composite">Composite (BPT)</option>
+          <option value="liner">LINER (BPT)</option>
+        </select>
+      </label>
+      <fieldset id="map-agn-methods" hidden>
+        <legend>AGN method</legend>
+        <label><input type="checkbox" name="agn_method" value="wedge"> IR (wedge)</label>
+        <label><input type="checkbox" name="agn_method" value="line"> IR (line)</label>
+        <label><input type="checkbox" name="agn_method" value="optical"> Optical (BPT)</label>
+      </fieldset>
+      <label>AGN type
+        <select name="type1">
+          <option value="">Any type</option>
+          <option value="1">Type 1 candidate</option>
+          <option value="2">Type 2 / not Type 1</option>
+        </select>
+      </label>
+      <label>NBURSTS file
+        <select name="nbursts">
+          <option value="">Any</option>
+          <option value="1">Has file</option>
+          <option value="0">No file</option>
+        </select>
+      </label>
+    </div>
+    <div class="search-actions">
+      <button class="primary" type="submit">Search and highlight</button>
+      <button type="reset">Clear filters</button>
+      <a href="{{ advanced_url }}" target="_top">Long form search</a>
+      <span class="search-hint">AGN sources are highlighted in cyan.</span>
+      <span id="search-status" role="status" aria-live="polite"></span>
+    </div>
+  </form>
+</div>
+{% else %}
+<div class="bar" id="map-search-controls">
+  <a href="{{ login_url }}">Sign in to search sources, view details, or download data.</a>
 </div>
 {% endif %}
 
@@ -196,14 +261,109 @@
 
   const byName = new Map();
   const all = [];
+  const sourceIndexById = new Map();
+  let searchResultsLayer = null;
+  let pendingSearchResultIds = null;
+  let sourcesLoading = true;
 
-  // flag columns from app.py, with how each is drawn (drawn after the base layer, so they sit on top)
+  // Catalog flags used in the selected-source details.
   const FLAGS = {
-    IR_AGN_wedge: { label: 'IR AGN (Mateos+2012)', color: '#ff9f1c', shape: 'circle', size: 9 },
-    IR_AGN_line:  { label: 'IR AGN (Assef+2013)',  color: '#2ec4b6', shape: 'circle', size: 9 },
-    Xray_AGN:     { label: 'X-ray AGN',            color: '#ff4d6d', shape: 'circle', size: 9 }
+    IR_AGN_wedge: { label: 'IR AGN (Mateos+2012)', color: '#ff9f1c' },
+    IR_AGN_line:  { label: 'IR AGN (Assef+2013)',  color: '#2ec4b6' },
+    Xray_AGN:     { label: 'X-ray AGN',            color: '#ff4d6d' }
   };
-  const layers = {};   // flag name -> Aladin catalog
+  function showSearchResults(ids) {
+    if (sourcesLoading) {
+      pendingSearchResultIds = ids;
+      return;
+    }
+
+    const sources = [];
+    for (const id of ids) {
+      const sourceIndex = sourceIndexById.get(id);
+      if (sourceIndex === undefined) continue;
+      const rec = all[sourceIndex];
+      sources.push(A.source(rec.ra, rec.dec, { id: sourceIndex }));
+    }
+
+    if (!searchResultsLayer) {
+      searchResultsLayer = A.catalog({
+        name: 'Search matches', sourceSize: 11, color: '#00e5ff',
+        shape: 'circle', onClick: onSourceClick
+      });
+      aladin.addCatalog(searchResultsLayer);
+    }
+    searchResultsLayer.removeAll();
+    if (sources.length) searchResultsLayer.addSources(sources);
+    status(sources.length
+      ? 'Highlighted ' + sources.length.toLocaleString() + ' matching sources on the skyviewer.'
+      : 'No active search results to highlight.');
+  }
+
+  if (signedIn) {
+    const form = $('map-search-form');
+    const category = $('map-category');
+    const agnMethods = $('map-agn-methods');
+    const coordinates = [...form.querySelectorAll('[name="ra"], [name="dec"]')];
+    const radius = form.querySelector('[name="radius_arcsec"]');
+
+    const updateAgnMethods = () => {
+      agnMethods.hidden = category.value !== 'agn';
+      if (agnMethods.hidden) {
+        agnMethods.querySelectorAll('input[type="checkbox"]').forEach(input => { input.checked = false; });
+      }
+    };
+    const updateRadius = () => {
+      radius.disabled = !(coordinates[0].value.trim() && coordinates[1].value.trim());
+    };
+    category.addEventListener('change', updateAgnMethods);
+    coordinates.forEach(input => input.addEventListener('input', updateRadius));
+    updateAgnMethods();
+    updateRadius();
+
+    form.addEventListener('reset', () => {
+      requestAnimationFrame(() => {
+        updateAgnMethods();
+        updateRadius();
+        $('search-status').textContent = '';
+        showSearchResults([]);
+      });
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const params = new URLSearchParams(new FormData(form));
+      params.set('embedded', '1');
+      params.set('format', 'json');
+      const searchStatus = $('search-status');
+      searchStatus.className = '';
+      searchStatus.textContent = 'Searching catalog…';
+      form.querySelector('[type="submit"]').disabled = true;
+      try {
+        const response = await fetch('/sources?' + params.toString(), {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('Search failed (' + response.status + ').');
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          throw new Error('Sign in to search the catalog.');
+        }
+        const result = await response.json();
+        if (result.error) {
+          searchStatus.className = 'err';
+          searchStatus.textContent = result.error;
+          showSearchResults([]);
+          return;
+        }
+        showSearchResults(result.ids);
+        searchStatus.textContent = result.total.toLocaleString() + ' matching sources highlighted.';
+      } catch (error) {
+        searchStatus.className = 'err';
+        searchStatus.textContent = error.message;
+      } finally {
+        form.querySelector('[type="submit"]').disabled = false;
+      }
+    });
+  }
 
   // clicking a marker fills the panel under the map instead of opening Aladin's popup
   function onSourceClick(src) {
@@ -217,10 +377,11 @@
     showInfo(rec);
   }
 
-  function setVisible(cat, on) {
-    try { on ? cat.show() : cat.hide(); }
-    catch (e) { console.warn('show/hide failed', e); }
-  }
+  let pendingSearch = new URLSearchParams(location.search).get('q');
+  if (pendingSearch) $('find').value = pendingSearch;
+  $('whole').onclick = () => zoomTo(0, 0, 360);
+  $('find').addEventListener('change', e => search(e.target.value));
+  $('find').addEventListener('keydown', e => { if (e.key === 'Enter') search(e.target.value); });
 
   try {
     const res = await fetch('/api/data', { cache: 'no-store' });
@@ -230,59 +391,45 @@
 
     const base = A.catalog({ name: 'CSC AGN', sourceSize: 4, color: '#8A71C6', shape: 'circle', onClick: onSourceClick });
     aladin.addCatalog(base);
-    layers.all = base;
 
-    const baseSources = [];
-    const flagSources = Object.fromEntries(Object.keys(FLAGS).map(k => [k, []]));
-    const fitSources = [];
-    for (const r of rows) {
-      if (r.RA == null || r.DEC == null || (signedIn && r.name == null)) continue;
-      const set = signedIn ? Object.keys(FLAGS).filter(k => r[k]) : [];
-      const id = all.length;
-      const info = { id };
+    const chunkSize = 5000;
+    let plotted = 0;
+    for (let start = 0; start < rows.length; start += chunkSize) {
+      const baseSources = [];
+      for (const r of rows.slice(start, start + chunkSize)) {
+        if (r.RA == null || r.DEC == null || (signedIn && r.name == null)) continue;
+        const id = all.length;
+        const info = { id };
 
-      baseSources.push(A.source(r.RA, r.DEC, info));
-      for (const k of set) flagSources[k].push(A.source(r.RA, r.DEC, info));
-      if (r.has_fit) fitSources.push(A.source(r.RA, r.DEC, info));
-
-      const extra = {};
-      for (const [k, v] of Object.entries(r)) if (!SKIP.has(k)) extra[k] = v;
-      const rec = { id: r.id, name: r.name, ra: r.RA, dec: r.DEC, has_fit: !!r.has_fit,
-        spectral_fit_source: r.spectral_fit_source, flags: set.map(k => FLAGS[k].label), flagKeys: set, extra };
-      all.push(rec);
-      if (r.name) {
-        const key = r.name.toLowerCase();
-        if (!byName.has(key)) byName.set(key, rec);
+        baseSources.push(A.source(r.RA, r.DEC, info));
+        const rec = { id: r.id, ra: r.RA, dec: r.DEC };
+        if (signedIn) {
+          const set = Object.keys(FLAGS).filter(k => r[k]);
+          const extra = {};
+          for (const [k, v] of Object.entries(r)) if (!SKIP.has(k)) extra[k] = v;
+          Object.assign(rec, {
+            name: r.name,
+            has_fit: !!r.has_fit,
+            spectral_fit_source: r.spectral_fit_source,
+            flags: set.map(k => FLAGS[k].label),
+            flagKeys: set,
+            extra
+          });
+        }
+        sourceIndexById.set(r.id, all.length);
+        all.push(rec);
+        if (r.name) {
+          const key = r.name.toLowerCase();
+          if (!byName.has(key)) byName.set(key, rec);
+        }
       }
-    }
-    base.addSources(baseSources);
 
-    // one catalog per flag, added after the base layer so it is drawn on top
-    if (signedIn) {
-      for (const [k, style] of Object.entries(FLAGS)) {
-        const cat = A.catalog({ name: style.label, sourceSize: style.size, color: style.color, shape: style.shape, onClick: onSourceClick });
-        aladin.addCatalog(cat);
-        cat.addSources(flagSources[k]);
-        setVisible(cat, false);
-        layers[k] = cat;
-        $('n-' + k).textContent = '(' + flagSources[k].length + ')';
-        $('chk-' + k).onchange = e => setVisible(cat, e.target.checked);
-      }
-      $('chk-all').onchange = e => setVisible(base, e.target.checked);
-      const fitLayer = A.catalog({
-        name: 'Spectral fit available', sourceSize: 9, color: '#f4d35e', shape: 'circle',
-        onClick: onSourceClick
-      });
-      aladin.addCatalog(fitLayer);
-      fitLayer.addSources(fitSources);
-      setVisible(fitLayer, false);
-      $('n-spectral-fit').textContent = '(' + fitSources.length + ')';
-      $('chk-spectral-fit').onchange = e => setVisible(fitLayer, e.target.checked);
+      base.addSources(baseSources);
+      plotted += baseSources.length;
+      status('Plotting ' + plotted.toLocaleString() + ' of ' + rows.length.toLocaleString() + ' sources…');
+      aladin.view?.requestRedraw?.();
+      await new Promise(resolve => requestAnimationFrame(resolve));
     }
-
-    console.log('sources added:', baseSources.length,
-      Object.fromEntries(Object.keys(FLAGS).map(k => [k, flagSources[k].length])));
-    aladin.view?.requestRedraw?.();
 
     if (signedIn) {
       const dl = $('names');
@@ -291,9 +438,22 @@
         const o = document.createElement('option'); o.value = s.name; dl.appendChild(o);
       }
     }
-    status('Plotted ' + baseSources.length + ' sources.');
+    console.log('sources added:', plotted);
+    sourcesLoading = false;
+    status('Plotted ' + plotted.toLocaleString() + ' sources.');
+    if (pendingSearchResultIds !== null) {
+      const ids = pendingSearchResultIds;
+      pendingSearchResultIds = null;
+      showSearchResults(ids);
+    }
+    if (pendingSearch) {
+      const query = pendingSearch;
+      pendingSearch = null;
+      search(query);
+    }
   } catch (e) {
     console.error(e);
+    sourcesLoading = false;
     status('Could not load /api/data: ' + e.message, true);
   }
 
@@ -302,11 +462,21 @@
   function search(query) {
     query = query.trim();
     if (!query) return;
+    if (sourcesLoading) {
+      pendingSearch = query;
+      status('Search queued until source loading finishes.');
+      return;
+    }
     const fov = (Number($('fov').value) || 60) / 3600;   // arcsec -> degrees for Aladin
 
     // 1. exact name match
     const named = byName.get(query.toLowerCase());
-    if (named) { showInfo(named); zoomTo(named.ra, named.dec, fov); status(named.name + ' at RA ' + named.ra.toFixed(5) + ', Dec ' + named.dec.toFixed(5) + (named.flags.length ? '. Flags: ' + named.flags.join(', ') : '') + '.'); return; }
+    if (named) {
+      showInfo(named);
+      zoomTo(named.ra, named.dec, fov);
+      status(named.name + ' at RA ' + named.ra.toFixed(5) + ', Dec ' + named.dec.toFixed(5) + (named.flags.length ? '. Flags: ' + named.flags.join(', ') : '') + '.');
+      return;
+    }
 
     // 2. coordinates
     const c = parseCoords(query);
@@ -325,13 +495,7 @@
     status('No source called "' + query + '", and it is not a recognised coordinate pair.', true);
   }
 
-  $('whole').onclick = () => zoomTo(0, 0, 360);
-
-  // /skyviewer?q=NAME or coordinates opens already searched (used by the source pages)
-  const initialQuery = new URLSearchParams(location.search).get('q');
-  if (initialQuery) { $('find').value = initialQuery; search(initialQuery); }
-  $('find').addEventListener('change', e => search(e.target.value));
-  $('find').addEventListener('keydown', e => { if (e.key === 'Enter') search(e.target.value); });
+  if (pendingSearch) search(pendingSearch);
 </script>
 </body>
 </html>
