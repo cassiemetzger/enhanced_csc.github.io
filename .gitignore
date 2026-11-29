@@ -1,1 +1,4 @@
 data/*.fits
+data/CSC_AGN_spectral_fits.sqlite
+/data/imbh/
+/imbh/data/

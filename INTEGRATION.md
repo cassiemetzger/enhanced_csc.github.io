@@ -1,0 +1,107 @@
+# Adding sign-in and source search to the enhanced-CSC site
+
+The authentication and account-approval routes are a Flask **blueprint** mounted at `/imbh`.
+The full-catalog source search is provided by the main application at `/sources`.
+
+## What changes in your project
+
+```
+your_project/
+├── app.py                      ← main catalog, source search and authentication setup
+├── templates/
+│   ├── index.html              ← source search and downloads menu entries
+│   └── source_search.html      ← full-catalog name, luminosity, and redshift filters
+├── imbh/                       ← authentication and account approval
+└── data/                              ← local catalog cache (or use Cloudflare R2)
+```
+
+## First run
+```bash
+pip install -r imbh/requirements.txt
+
+# create the first administrator
+flask --app app imbh add-user you@institution.edu
+flask --app app imbh grant-admin you@institution.edu
+
+python app.py                   # → http://localhost:5002/sources
+```
+Users can create accounts from the sign-in page. New accounts remain pending until an administrator approves them; pending users cannot sign in or access protected data. After signing in, administrators see an **Account requests** link and a count of pending requests. Approving grants access; rejecting deletes the pending account. The sky viewer and informational pages stay public; source details and data downloads require sign-in.
+
+## Settings (environment variables)
+| Variable | Meaning |
+|---|---|
+| `IMBH_DATA` | folder for `catalog.db`, `users.db`, `spectra/`, `release/` (default `data/imbh/`); mount persistent storage here on the Flask host |
+| `IMBH_REGISTRATION` | `open` (default), `code` (self-register with `IMBH_INVITE_CODE`), or `closed`; every self-registered account still requires admin approval |
+| `IMBH_INVITE_CODE` | the invite code when registration is `code` |
+| `IMBH_HTTPS=1` | marks the session cookie Secure — turn on once the site is served over HTTPS |
+| `IMBH_SECRET_KEY` | session-signing key. If your app has no `SECRET_KEY` (yours currently doesn't), one is generated once into `data/imbh/secret_key` |
+| `CSC_AGN_STORAGE_BACKEND` | set to `r2` to load catalog files from private Cloudflare R2; default is `local` |
+| `R2_ACCOUNT_ID` | Cloudflare account ID used to form the default R2 endpoint |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3-compatible credentials for a private R2 token; keep these in host secrets, never in git |
+| `R2_BUCKET` | private bucket containing both catalog files |
+| `R2_CATALOG_KEY` | object key for the FITS catalog (default `CSC_AGN_prepared.fits`) |
+| `R2_SPECTRAL_DB_KEY` | object key for the spectral supplement (default `CSC_AGN_spectral_fits.sqlite`) |
+| `R2_ENDPOINT_URL` | optional endpoint override; defaults to `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com` |
+| `CSC_AGN_DATA_CACHE` | optional local cache directory; R2 mode defaults to `/tmp/csc_agn_data` |
+
+## Things to do before going live
+1. **Don't run `app.run(debug=True)` in production.** Debug mode exposes an interactive Python console to anyone who can
+   trigger an error; with logins on the site that matters. Serve with gunicorn (`gunicorn -w 3 app:app`) behind nginx/Caddy.
+2. **Serve over HTTPS** and set `IMBH_HTTPS=1`.
+3. **Keep `data/imbh/` (or the configured `IMBH_DATA` path) on persistent storage** (it holds `users.db` and may hold the session-signing key). R2 is only for the main catalog files; it does not persist accounts.
+4. Back up `data/imbh/users.db`.
+
+## Using a private Cloudflare R2 bucket for catalog files
+
+The Flask app still runs on a Python-capable host; R2 is only the private object store. Create a private R2 bucket and upload these two objects:
+
+- `CSC_AGN_prepared.fits`
+- `CSC_AGN_spectral_fits.sqlite`
+
+You can use different object names by setting `R2_CATALOG_KEY` and `R2_SPECTRAL_DB_KEY`. Create an R2 API token with **Object Read** permission limited to this bucket. Configure `CSC_AGN_STORAGE_BACKEND=r2`, the bucket name, account ID, and access/secret keys as host environment secrets. The app downloads each object into the local cache when it is missing; clear that cache when you replace the objects in R2. No bucket URL is made public.
+
+The existing sign-in protected Flask routes continue to serve the FITS, SQLite supplement, and CSV downloads. Do not enable public bucket access or publish direct R2 URLs. If either object is missing or credentials are incorrect, startup fails with the storage error instead of silently serving incomplete catalog data.
+
+For local development, leave `CSC_AGN_STORAGE_BACKEND` unset (or set it to `local`) and keep the catalog files in `data/`; the existing Google Drive first-run fallback for the FITS file remains available.
+
+## Loading spectra later
+```bash
+python -m imbh.ingest_spectra /path/to/spectrum_files
+```
+Files are matched by name to the `source_file` column (SDSS `spec-…fits`, DESI `desiSp1d_…fits`) or the NBURSTS file name.
+Until a source has a spectrum its page says so. Send me one SDSS, one DESI and one NBURSTS file if any fail to read.
+
+## Rebuilding the database from new FITS/ECSV files
+```bash
+python -m imbh.prepare_data imbh_sample.fits CSC_AGN_out.txt
+```
+
+## Updating the main catalog's spectral-fit information
+The public site's main source list and base properties come from `CSC_AGN_prepared.fits`.
+Build its spectral-fit supplement from that FITS and the two results files:
+```bash
+python -m imbh.prepare_main_catalog \
+  /path/to/CSC_AGN_prepared.fits \
+  /path/to/CSC_AGN_nov16_out.txt \
+  /path/to/imbh_nov16_out.txt
+```
+This writes `data/CSC_AGN_spectral_fits.sqlite`. The FITS remains the base catalog; matched sources
+from `CSC_AGN_nov16_out.txt` are marked as having a spectral fit. For matching sources in
+`imbh_nov16_out.txt`, non-empty IMBH values take precedence over the general CSC results. The app
+reloads the supplement when it changes. Signed-in source pages show the fit measurements and
+source provenance, and the sky viewer can highlight fitted sources with its **Spectral fit** overlay.
+Under **Data Access → Main Catalog Downloads**, users can download the full FITS catalog and the
+separate SQLite spectral-fit supplement, or a full CSV with BPT, IR-AGN wedge/line, and NBURSTS-file
+fields. **Search Sources** searches the complete FITS catalog by name and supports X-ray luminosity,
+redshift (`Rec_Z`), BPT, IR-AGN wedge/line, and NBURSTS-file filters. The result columns can be sorted individually.
+
+## How it links with the rest of the site
+* Menu: **Data Access → Search Sources (sign in)**.
+* Source search covers all rows in `CSC_AGN_prepared.fits`; luminosity and redshift bounds filter the results.
+
+## Public sky viewer and sign-in boundary
+The sky viewer and source positions remain public. For visitors who are not signed in, `/api/data`
+returns only source row IDs and sky coordinates; names, flags, and catalogue columns are returned
+only to signed-in users. Clicking a marker opens the sign-in flow and returns to that source page
+after a successful login. The main catalog download page at `/data_access/download`, the FITS file
+at `/data_access/download/catalog`, and its spectral-fit supplement are sign-in protected.

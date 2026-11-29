@@ -1,0 +1,41 @@
+{% extends "index.html" %}
+{% block title %}Account requests | enhanced CSC{% endblock %}
+{% block head %}{% include "imbh/_head.html" %}{% endblock %}
+{% block content %}
+<main class="imbh">
+  {% include "imbh/_bar.html" %}
+  <div class="row between">
+    <div>
+      <h1>Account requests</h1>
+      <p class="muted">Approve requests to grant access, or reject them to remove the pending account.</p>
+    </div>
+  </div>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Name</th><th>Email</th><th>Requested</th><th>Actions</th></tr></thead>
+      <tbody>
+      {% for user in requests %}
+        <tr>
+          <td>{{ user["name"] or "—" }}</td>
+          <td>{{ user["email"] }}</td>
+          <td>{{ user["created"]|imbh_datetime }}</td>
+          <td>
+            <form method="post" action="{{ url_for('imbh.approve_account', user_id=user['id']) }}" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <button class="btn primary small">Approve</button>
+            </form>
+            <form method="post" action="{{ url_for('imbh.reject_account', user_id=user['id']) }}" class="inline">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <button class="btn small">Reject</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="muted">No pending account requests.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</main>
+{% endblock %}

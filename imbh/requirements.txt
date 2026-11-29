@@ -1,0 +1,8 @@
+Flask>=3.0
+pandas>=2.0
+numpy
+gunicorn
+boto3>=1.34,<2
+gdown
+# needed only for prepare_data.py (optional, a fallback reader is bundled) and for ingesting FITS spectra:
+astropy

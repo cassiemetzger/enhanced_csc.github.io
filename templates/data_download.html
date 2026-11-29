@@ -1,0 +1,27 @@
+{% extends "index.html" %}
+{% block title %}Main catalog downloads | enhanced CSC{% endblock %}
+{% block content %}
+<main>
+  <h1>Main catalog downloads</h1>
+  <p>The main catalog is based on <code>CSC_AGN_prepared.fits</code> and includes {{ source_count }} sources.
+     Use source search to filter the catalog by luminosity.</p>
+
+  <h2>Full CSC AGN catalog</h2>
+  <p>Download the complete FITS catalog with all {{ source_count }} sources and base catalog properties, or a CSV with BPT, IR-AGN wedge/line, and NBURSTS-file fields for spreadsheet sorting and filtering.</p>
+  <p><a class="btn" href="{{ url_for('download_catalog') }}">Download full catalog (FITS)</a></p>
+  <p><a class="btn" href="{{ url_for('download_catalog_csv') }}">Download full catalog (CSV)</a></p>
+
+  <h2>Spectral-fit supplement</h2>
+  {% if has_spectral_db %}
+    <p>Download merged spectral-fit results for {{ fit_count }} sources as a SQLite database.
+       Results from the IMBH file are preferred when available.</p>
+    <p><a class="btn" href="{{ url_for('download_spectral_fits') }}">Download spectral-fit supplement (SQLite)</a></p>
+  {% else %}
+    <p>The spectral-fit supplement has not been built on this server yet.</p>
+  {% endif %}
+
+  <h2>Search sources</h2>
+  <p>Search the full catalog by source name and filter by X-ray luminosity.</p>
+  <p><a class="btn" href="{{ url_for('source_search') }}">Search sources</a></p>
+</main>
+{% endblock %}

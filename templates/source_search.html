@@ -1,0 +1,117 @@
+{% extends "index.html" %}
+{% block title %}Search sources | enhanced CSC{% endblock %}
+{% block head %}
+<style>
+  .source-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 20px 0; }
+  .source-filters label { display: grid; gap: 4px; color: var(--muted); font-size: 14px; }
+  .source-filters input, .source-filters select {
+    background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 6px; padding: 8px 10px; font: inherit;
+  }
+  .source-results { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .source-results th, .source-results td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+  .source-results .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .source-pager { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 20px; }
+</style>
+{% endblock %}
+{% block content %}
+<main>
+  <h1>Search sources</h1>
+  <p>Search the full CSC AGN catalog by source name, X-ray luminosity, redshift, and catalog classifications.</p>
+
+  <form method="get" class="source-filters">
+    <input name="q" placeholder="Source name" value="{{ query }}">
+    <label>L<sub>X</sub> min (erg/s)
+      <input type="number" name="lum_min" min="0" step="any" placeholder="No minimum" value="{{ lum_min }}">
+    </label>
+    <label>L<sub>X</sub> max (erg/s)
+      <input type="number" name="lum_max" min="0" step="any" placeholder="No maximum" value="{{ lum_max }}">
+    </label>
+    <label>Redshift min
+      <input type="number" name="redshift_min" step="any" placeholder="No minimum" value="{{ redshift_min }}">
+    </label>
+    <label>Redshift max
+      <input type="number" name="redshift_max" step="any" placeholder="No maximum" value="{{ redshift_max }}">
+    </label>
+    <label>BPT classification
+      <select name="bpt">
+        <option value="">All classifications</option>
+        {% for classification in bpt_classes %}
+          <option value="{{ classification }}" {{ 'selected' if bpt_filter == classification }}>{{ classification }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% for key, label, value in [
+      ('wedge', 'IR AGN (wedge)', wedge_filter),
+      ('line', 'IR AGN (line)', line_filter),
+      ('nbursts', 'NBURSTS file', nbursts_filter)
+    ] %}
+    <label>{{ label }}
+      <select name="{{ key }}">
+        <option value="">Any</option>
+        <option value="1" {{ 'selected' if value == '1' }}>Yes</option>
+        <option value="0" {{ 'selected' if value == '0' }}>No</option>
+      </select>
+    </label>
+    {% endfor %}
+    <input type="hidden" name="sort" value="{{ sort }}">
+    <input type="hidden" name="dir" value="{{ 'desc' if descending else 'asc' }}">
+    <button class="btn primary">Search</button>
+    <a class="btn" href="{{ url_for('source_search') }}">Reset</a>
+    <a class="btn" href="{{ url_for('download_catalog_csv') }}">Download full catalog (CSV)</a>
+  </form>
+
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <p>{{ total }} sources match.</p>
+  <div class="tablewrap">
+    <table class="source-results">
+      <thead>
+        <tr>
+          {% for key, label in [
+            ('name', 'Source'), ('luminosity', 'L_X (erg/s)'), ('redshift', 'Redshift'),
+            ('bpt', 'BPT classification'),
+            ('wedge', 'IR AGN (wedge)'), ('line', 'IR AGN (line)'), ('nbursts', 'NBURSTS file')
+          ] %}
+            {% set next_dir = 'asc' if sort == key and descending else 'desc' %}
+            {% if sort != key %}{% set next_dir = 'asc' %}{% endif %}
+            <th>
+              <a href="{{ url_for('source_search', **dict(query_args, sort=key, dir=next_dir, page=1)) }}">
+                {{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}
+              </a>
+            </th>
+          {% endfor %}
+          <th>RA (deg)</th><th>Dec (deg)</th><th>Spectral fit</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td><a href="{{ url_for('source_by_id', source_id=row.id) }}">{{ row.name }}</a></td>
+          <td class="num">{{ '%.4e' % row.luminosity if row.luminosity is not none else '—' }}</td>
+          <td class="num">{{ '%.5g' % row.redshift if row.redshift is not none else '—' }}</td>
+          <td>{{ row.bpt or '—' }}</td>
+          <td>{{ 'Yes' if row.wedge else 'No' }}</td>
+          <td>{{ 'Yes' if row.line else 'No' }}</td>
+          <td>{{ 'Yes' if row.has_nbursts else 'No' }}</td>
+          <td class="num">{{ '%.5f' % row.ra }}</td>
+          <td class="num">{{ '%.5f' % row.dec }}</td>
+          <td>{{ 'Yes' if row.has_fit else 'No' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="10">No sources match these filters.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="source-pager">
+    {% if page > 1 %}
+      <a class="btn small" href="{{ url_for('source_search', **dict(query_args, page=page-1)) }}">‹ Prev</a>
+    {% endif %}
+    <span>Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}
+      <a class="btn small" href="{{ url_for('source_search', **dict(query_args, page=page+1)) }}">Next ›</a>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

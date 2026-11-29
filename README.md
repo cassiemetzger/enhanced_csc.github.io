@@ -4,12 +4,12 @@ To launch the website for the first time (locally), run these commands:
 <div align="center">
 
 ```bash 
-pip install flask gdown
+pip install -r imbh/requirements.txt
 ```
 
 </div>
 
-You will also need numpy and astropy. I assume you already have those installed. 
+The requirements include Flask, numpy, astropy, and the optional Cloudflare R2 client.
 
 Then, clone the repository with: 
 <div align = "center">
@@ -52,5 +52,3 @@ git push origin main
 ``` 
 
 </div>
-
-After a few moments, you should be able to see your changes deployed on the "real" website 

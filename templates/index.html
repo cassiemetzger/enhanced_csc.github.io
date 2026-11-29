@@ -24,7 +24,7 @@
   header nav.top a[aria-current="page"] { color: var(--ink); text-decoration: none; }
   a { color: var(--accent); }
   a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
+  .logo { height: 60px; width: auto; display: block; }
   /* ---- side menu ---- */
   .icon-btn { background: transparent; color: var(--ink); border: 1px solid var(--line);
               border-radius: 6px; width: 38px; height: 38px; display: inline-grid;
@@ -86,7 +86,8 @@
   {'title': 'Data Access', 'children':[
     {'title': 'Catalog Overview', 'href': '/data_access/overview'}, 
     {'title': 'Catalog Organization', 'href':'/data_access/organization'}, 
-    {'title': 'Data Download', 'href': '/data_access/download'}
+    {'title': 'Main Catalog Downloads (sign in)', 'href': '/data_access/download'},
+    {'title': 'Search Sources (sign in)', 'href': '/sources'}
   ]},
   {'title': 'Behind the Scenes', 'children': [
     {'title': 'Processing', 'href': '/behind_the_scenes/processing'},
@@ -94,8 +95,8 @@
   ]},
   {'title': 'About', 'children': [
     {'title': 'Our team', 'href': '/about/team'},
-    {'title': 'Our users', 'href':'/'},
-    {'title': 'Credits', 'href': '/'}
+    {'title': 'Our users', 'href':'/about/users'},
+    {'title': 'Credits', 'href': '/about/credits'}
   ]}, 
   {'title': 'Contact us', 'href': '/contact'}
 ] %}
@@ -106,7 +107,7 @@
             aria-controls="drawer" aria-expanded="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
     </button>
-    <h1><a href="/">enhanced CSC</a></h1>
+    <h1><a href="/"><img class="logo" src="{{ url_for('static', filename='logo.png') }}" alt="enhanced CSC"></a></h1>
   </div>
 </header>
 
