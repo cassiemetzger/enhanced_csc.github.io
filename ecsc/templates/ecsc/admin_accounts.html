@@ -1,9 +1,9 @@
 {% extends "index.html" %}
 {% block title %}Account requests | enhanced CSC{% endblock %}
-{% block head %}{% include "imbh/_head.html" %}{% endblock %}
+{% block head %}{% include "ecsc/_head.html" %}{% endblock %}
 {% block content %}
-<main class="imbh">
-  {% include "imbh/_bar.html" %}
+<main class="ecsc">
+  {% include "ecsc/_bar.html" %}
   <div class="row between">
     <div>
       <h1>Account requests</h1>
@@ -19,13 +19,13 @@
         <tr>
           <td>{{ user["name"] or "—" }}</td>
           <td>{{ user["email"] }}</td>
-          <td>{{ user["created"]|imbh_datetime }}</td>
+          <td>{{ user["created"]|ecsc_datetime }}</td>
           <td>
-            <form method="post" action="{{ url_for('imbh.approve_account', user_id=user['id']) }}" class="inline">
+            <form method="post" action="{{ url_for('ecsc.approve_account', user_id=user['id']) }}" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf_token() }}">
               <button class="btn primary small">Approve</button>
             </form>
-            <form method="post" action="{{ url_for('imbh.reject_account', user_id=user['id']) }}" class="inline">
+            <form method="post" action="{{ url_for('ecsc.reject_account', user_id=user['id']) }}" class="inline">
               <input type="hidden" name="csrf" value="{{ csrf_token() }}">
               <button class="btn small">Reject</button>
             </form>

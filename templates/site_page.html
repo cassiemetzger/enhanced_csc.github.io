@@ -1,0 +1,18 @@
+{% extends "index.html" %}
+{% block title %}{{ page_title }} | enhanced CSC{% endblock %}
+
+{% block content %}
+<main>
+  <h1>{{ page_title }}</h1>
+  <p>{{ intro }}</p>
+  {% for section in sections %}
+  <section>
+    <h2>{{ section.title }}</h2>
+    <p>{{ section.text }}</p>
+    {% if section.href %}
+    <p><a href="{{ section.href }}">{{ section.link_text }}</a></p>
+    {% endif %}
+  </section>
+  {% endfor %}
+</main>
+{% endblock %}

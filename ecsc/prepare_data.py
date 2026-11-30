@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge the sample FITS table with the spectral-fit ECSV into data/catalog.db.
 
-    python -m imbh.prepare_data imbh_sample_102026_prepared.fits CSC_AGN_nov16_out.txt
+    python -m ecsc.prepare_data imbh_sample_102026_prepared.fits CSC_AGN_nov16_out.txt
 
 Only sources present in the FITS file are kept (the ECSV covers ~35k CSC AGN).
 """

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a spectral-fit supplement keyed to the main CSC FITS catalog.
 
-    python -m imbh.prepare_main_catalog CSC_AGN_prepared.fits \\
+    python -m ecsc.prepare_main_catalog CSC_AGN_prepared.fits \\
         CSC_AGN_nov16_out.txt imbh_nov16_out.txt
 
 The FITS catalog remains the source of truth for sources and catalogue values.

@@ -11,7 +11,25 @@ from pathlib import Path
 import pandas as pd
 
 BASE = Path(__file__).resolve().parent
-DATA = Path(os.environ.get("IMBH_DATA", BASE.parent / "data" / "imbh"))
+
+
+def setting(name, *legacy_names, default=None):
+    for key in (name, *legacy_names):
+        value = os.environ.get(key)
+        if value:
+            return value
+    return default
+
+
+_default_data = BASE.parent / "data" / "ecsc"
+_legacy_default_data = BASE.parent / "data" / "imbh"
+_configured_data = setting("ECSC_DATA", "IMBH_DATA", "PORTAL_DATA")
+DATA = Path(
+    _configured_data
+    if _configured_data
+    else _legacy_default_data if _legacy_default_data.exists() and not _default_data.exists()
+    else _default_data
+)
 CATALOG_DB = DATA / "catalog.db"
 USERS_DB = DATA / "users.db"
 SPECTRA_DIR = DATA / "spectra"

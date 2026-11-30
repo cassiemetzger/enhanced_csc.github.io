@@ -1,4 +1,4 @@
-"""IMBH sample portal: sign-in required to browse / download catalog data and spectra."""
+"""ECSC account portal: sign-in required to browse / download catalog data and spectra."""
 import json
 import os
 import re
@@ -12,16 +12,17 @@ from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, r
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-import common
-from common import qcol
+from . import common
+from .common import qcol
 
 app = Flask(__name__)
 common.DATA.mkdir(parents=True, exist_ok=True)
 
 
 def _secret():
-    if os.environ.get("PORTAL_SECRET_KEY"):
-        return os.environ["PORTAL_SECRET_KEY"]
+    for key in ("ECSC_SECRET_KEY", "IMBH_SECRET_KEY", "PORTAL_SECRET_KEY"):
+        if os.environ.get(key):
+            return os.environ[key]
     f = common.DATA / "secret_key"
     if not f.exists():
         f.write_text(secrets.token_hex(32))
@@ -33,13 +34,25 @@ app.config.update(
     SECRET_KEY=_secret(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("PORTAL_HTTPS", "0") == "1",
+    SESSION_COOKIE_SECURE=any(
+        os.environ.get(key) == "1"
+        for key in ("ECSC_HTTPS", "IMBH_HTTPS", "PORTAL_HTTPS")
+    ),
     PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 14,
     MAX_CONTENT_LENGTH=2 * 1024 * 1024,
 )
-SITE_TITLE = os.environ.get("PORTAL_TITLE", "IMBH Candidate Sample")
-# registration: "code" (needs PORTAL_INVITE_CODE), "open", or "closed" (add users via CLI)
-REG_MODE = os.environ.get("PORTAL_REGISTRATION", "code" if os.environ.get("PORTAL_INVITE_CODE") else "closed")
+SITE_TITLE = os.environ.get("ECSC_TITLE", os.environ.get("PORTAL_TITLE", "ECSC Candidate Sample"))
+INVITE_CODE = os.environ.get(
+    "ECSC_INVITE_CODE", os.environ.get("IMBH_INVITE_CODE", os.environ.get("PORTAL_INVITE_CODE"))
+)
+# registration: "code" (needs an invite code), "open", or "closed" (add users via CLI)
+REG_MODE = os.environ.get(
+    "ECSC_REGISTRATION",
+    os.environ.get(
+        "IMBH_REGISTRATION",
+        os.environ.get("PORTAL_REGISTRATION", "code" if INVITE_CODE else "closed"),
+    ),
+)
 
 
 # ---------------------------------------------------------------- users db
@@ -150,7 +163,7 @@ def register():
         elif len(pw) < 10:
             err = "Password must be at least 10 characters."
         elif REG_MODE == "code" and not secrets.compare_digest(
-                request.form.get("code", ""), os.environ.get("PORTAL_INVITE_CODE", "\0")):
+                request.form.get("code", ""), INVITE_CODE or "\0"):
             err = "Invalid invite code."
         elif users_db().execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
             err = "An account with that email already exists."

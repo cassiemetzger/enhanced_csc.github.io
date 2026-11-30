@@ -1,13 +1,13 @@
 {% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}{% endwith %}
-{% if session.imbh_uid %}
+{% if session.ecsc_uid %}
 <div class="userbar">
   <a href="{{ url_for('download') }}">Main catalog downloads</a>
   <a href="{{ url_for('source_search') }}">Search sources</a>
-  {% if imbh_is_admin %}
-  <a href="{{ url_for('imbh.admin_accounts') }}">Account requests{% if imbh_pending_count %} ({{ imbh_pending_count }}){% endif %}</a>
+  {% if ecsc_is_admin %}
+  <a href="{{ url_for('ecsc.admin_accounts') }}">Account requests{% if ecsc_pending_count %} ({{ ecsc_pending_count }}){% endif %}</a>
   {% endif %}
-  <span>{{ session.imbh_email }}</span>
-  <form method="post" action="{{ url_for('imbh.logout') }}" class="inline">
+  <span>{{ session.ecsc_email }}</span>
+  <form method="post" action="{{ url_for('ecsc.logout') }}" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="link">Sign out</button>
   </form>
 </div>

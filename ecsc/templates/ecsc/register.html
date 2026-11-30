@@ -1,9 +1,9 @@
 {% extends "index.html" %}
 {% block title %}Create account | enhanced CSC{% endblock %}
-{% block head %}{% include "imbh/_head.html" %}{% endblock %}
+{% block head %}{% include "ecsc/_head.html" %}{% endblock %}
 {% block content %}
-<main class="imbh">
-  {% include "imbh/_bar.html" %}
+<main class="ecsc">
+  {% include "ecsc/_bar.html" %}
   <div class="card narrow">
     <h1>Create account</h1>
     <p class="muted">Your request will be reviewed by the site administrators. You can sign in after it is approved.</p>
@@ -12,10 +12,10 @@
       <label>Name <input name="name" autocomplete="name"></label>
       <label>Email <input type="email" name="email" required autocomplete="username"></label>
       <label>Password (10+ characters) <input type="password" name="password" minlength="10" required autocomplete="new-password"></label>
-      {% if imbh_reg_mode == 'code' %}<label>Invite code <input name="code" required></label>{% endif %}
+      {% if ecsc_reg_mode == 'code' %}<label>Invite code <input name="code" required></label>{% endif %}
       <button class="btn primary">Create account</button>
     </form>
-    <p class="muted" style="margin-top:14px"><a href="{{ url_for('imbh.login') }}">Back to sign in</a></p>
+    <p class="muted" style="margin-top:14px"><a href="{{ url_for('ecsc.login') }}">Back to sign in</a></p>
   </div>
 </main>
 {% endblock %}

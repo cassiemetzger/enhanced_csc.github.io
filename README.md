@@ -4,7 +4,7 @@ To launch the website for the first time (locally), run these commands:
 <div align="center">
 
 ```bash 
-pip install -r imbh/requirements.txt
+pip install -r ecsc/requirements.txt
 ```
 
 </div>

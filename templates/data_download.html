@@ -2,26 +2,28 @@
 {% block title %}Main catalog downloads | enhanced CSC{% endblock %}
 {% block content %}
 <main>
-  <h1>Main catalog downloads</h1>
-  <p>The main catalog is based on <code>CSC_AGN_prepared.fits</code> and includes {{ source_count }} sources.
-     Use source search to filter the catalog by luminosity.</p>
+  <h1>Catalog downloads</h1>
 
-  <h2>Full CSC AGN catalog</h2>
-  <p>Download the complete FITS catalog with all {{ source_count }} sources and base catalog properties, or a CSV with BPT, IR-AGN wedge/line, and NBURSTS-file fields for spreadsheet sorting and filtering.</p>
+  <h2>Full enhanced CSC catalog</h2>
+  <p>Download the complete FITS catalog with all {{ source_count }} sources </p>
   <p><a class="btn" href="{{ url_for('download_catalog') }}">Download full catalog (FITS)</a></p>
-  <p><a class="btn" href="{{ url_for('download_catalog_csv') }}">Download full catalog (CSV)</a></p>
 
   <h2>Spectral-fit supplement</h2>
-  {% if has_spectral_db %}
-    <p>Download merged spectral-fit results for {{ fit_count }} sources as a SQLite database.
-       Results from the IMBH file are preferred when available.</p>
-    <p><a class="btn" href="{{ url_for('download_spectral_fits') }}">Download spectral-fit supplement (SQLite)</a></p>
-  {% else %}
-    <p>The spectral-fit supplement has not been built on this server yet.</p>
-  {% endif %}
+    <p>Following the <code>NBURSTS</code> protocol, we have fit the spectra of {{ fit_count }}
+      sources. Using these fits, we have computed the black hole masses and galaxy stellar masses.
+      We provide that information, alongside the fluxes for 45 emission lines, here.</p>
+    <p><a class="btn" href="{{ url_for('download_spectral_information_fits') }}">Download eCSC spectral information (FITS)</a></p>
+    <p>If you'd like to inspect the <code>NBURSTS</code> fits yourself. You can download them here. 
+    Be aware that this is a large file (11.3 GB when unzipped). </p>
+    <p><a class="btn" href="{{ url_for('download_nbursts_spectra') }}">Download all NBURSTS spectra (ZIP)</a></p>
 
-  <h2>Search sources</h2>
-  <p>Search the full catalog by source name and filter by X-ray luminosity.</p>
+
+  <h2>Individual/selected source downloads (coming soon!)</h2>
+  <p>Search the full catalog by source name or position and download the 
+    multiwavelength and spectral fit information for a selected source. Alternatively, 
+    you can search by source type, redshift, X-ray luminosity, or use our long-form source 
+    query to narrow down your search. 
+  </p>
   <p><a class="btn" href="{{ url_for('source_search') }}">Search sources</a></p>
 </main>
 {% endblock %}

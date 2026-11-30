@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert uploaded spectrum files into the per-source JSON the website plots.
 
-    python -m imbh.ingest_spectra /path/to/spectra_dir [--no-release]
+    python -m ecsc.ingest_spectra /path/to/spectra_dir [--no-release]
 
 Files are matched to sources by file name against:
   * the FITS column `source_file`   (e.g. spec-7144-56564-0188.fits, desiSp1d_...fits)

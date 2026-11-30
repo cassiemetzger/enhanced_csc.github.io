@@ -1,9 +1,9 @@
 {% extends "index.html" %}
 {% block title %}Sign in | enhanced CSC{% endblock %}
-{% block head %}{% include "imbh/_head.html" %}{% endblock %}
+{% block head %}{% include "ecsc/_head.html" %}{% endblock %}
 {% block content %}
-<main class="imbh">
-  {% include "imbh/_bar.html" %}
+<main class="ecsc">
+  {% include "ecsc/_bar.html" %}
   <div class="card narrow">
     <h1>Sign in</h1>
     <p class="muted">Sign in to search source data, view source details and download data. New accounts require administrator approval.</p>
@@ -13,7 +13,7 @@
       <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
       <button class="btn primary">Sign in</button>
     </form>
-    {% if imbh_reg_mode != 'closed' %}<p class="muted" style="margin-top:14px">No account? <a href="{{ url_for('imbh.register') }}">Create one</a>.</p>{% endif %}
+    {% if ecsc_reg_mode != 'closed' %}<p class="muted" style="margin-top:14px">No account? <a href="{{ url_for('ecsc.register') }}">Create one</a>.</p>{% endif %}
   </div>
 </main>
 {% endblock %}

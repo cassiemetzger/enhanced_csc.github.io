@@ -8,22 +8,45 @@ import logging
 import os
 import sqlite3
 import tempfile
-from functools import wraps
+from functools import lru_cache, wraps
 
 import numpy as np
 from astropy.io import fits
 from astropy.table import Table
+from ecsc.common import DATA as ECSC_DATA_DIR
 from flask import (
     Flask, Response, abort, redirect, render_template, request, send_file,
     session, stream_with_context, url_for,
 )
 import gdown
+from catalog_column_metadata import unit_for_column
 
 app = Flask(__name__)
 
-# IMBH: sign-in portal for the IMBH sample, mounted at /imbh (see imbh/ and INTEGRATION.md)
-from imbh import init_imbh
-init_imbh(app)
+# ECSC account portal (see ecsc/ and INTEGRATION.md).
+from ecsc import init_ecsc
+init_ecsc(app)
+
+
+@app.before_request
+def migrate_legacy_portal_session():
+    for old_key, new_key in (
+        ("imbh_uid", "ecsc_uid"),
+        ("imbh_email", "ecsc_email"),
+        ("imbh_csrf", "ecsc_csrf"),
+    ):
+        if old_key in session:
+            session.setdefault(new_key, session[old_key])
+            session.pop(old_key, None)
+
+
+@app.route("/imbh", defaults={"legacy_path": ""})
+@app.route("/imbh/<path:legacy_path>")
+def legacy_portal_redirect(legacy_path):
+    destination = "/ecsc/" + legacy_path
+    if request.query_string:
+        destination += "?" + request.query_string.decode("latin-1")
+    return redirect(destination, code=302)
 STORAGE_BACKEND = os.environ.get("CSC_AGN_STORAGE_BACKEND", "local").strip().lower()
 if STORAGE_BACKEND not in {"local", "r2"}:
     raise ValueError("CSC_AGN_STORAGE_BACKEND must be either 'local' or 'r2'.")
@@ -39,6 +62,14 @@ DATA_FILE = Path(os.environ.get(
 SPECTRAL_DB = Path(os.environ.get(
     "CSC_AGN_SPECTRAL_DB",
     DATA_DIR / "CSC_AGN_spectral_fits.sqlite",
+))
+SPECTRAL_FITS_FILE = Path(os.environ.get(
+    "CSC_AGN_SPECTRAL_FITS",
+    DATA_DIR / "eCSC_spectral_information.fits",
+))
+NBURSTS_ARCHIVE = Path(os.environ.get(
+    "CSC_AGN_NBURSTS_ARCHIVE",
+    ECSC_DATA_DIR / "release" / "nbursts_spectra.zip",
 ))
 DRIVE_FILE_ID = "1lszZgVoO0X01oQq7IXQItBTqXD6U8aE8"
 R2_BUCKET = os.environ.get("R2_BUCKET")
@@ -192,7 +223,7 @@ def to_bool(value):
 
 
 def read_data():
-    signed_in = "imbh_uid" in session
+    signed_in = "ecsc_uid" in session
     fit_sources = get_fit_sources() if signed_in else {}
     records = []
     with fits.open(DATA_FILE, memmap=True) as hdul:
@@ -238,8 +269,8 @@ def read_data():
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if "imbh_uid" not in session:
-            return redirect(url_for("imbh.login", next=request.full_path))
+        if "ecsc_uid" not in session:
+            return redirect(url_for("ecsc.login", next=request.full_path))
         return view(*args, **kwargs)
     return wrapped
 
@@ -256,6 +287,41 @@ _search_fit_cache = {"mtime": None, "bpt": None, "nbursts": None, "classes": Non
 _api_data_cache = {"key": None, "body": None}
 
 
+def format_catalog_bound(value):
+    if isinstance(value, (int, np.integer)):
+        return str(int(value))
+    return f"{float(value):.10g}"
+
+
+@lru_cache(maxsize=2)
+def _catalog_column_info(mtime_ns):
+    columns = []
+    with fits.open(DATA_FILE, memmap=True) as hdus:
+        table_hdu = hdus[1]
+        for column in table_hdu.columns:
+            values = table_hdu.data[column.name]
+            lower = upper = "Not applicable"
+            numeric = values.ndim == 1 and values.dtype.kind in "iuf"
+            if numeric:
+                finite_values = values[np.isfinite(values)]
+                if finite_values.size:
+                    lower = format_catalog_bound(finite_values.min())
+                    upper = format_catalog_bound(finite_values.max())
+                else:
+                    lower = upper = "No finite values"
+            columns.append({
+                "name": column.name,
+                "unit": unit_for_column(column.name, column.unit, numeric),
+                "lower": lower,
+                "upper": upper,
+            })
+    return columns
+
+
+def get_catalog_column_info():
+    return _catalog_column_info(DATA_FILE.stat().st_mtime_ns)
+
+
 def _spectral_connection():
     return sqlite3.connect(f"{SPECTRAL_DB.resolve().as_uri()}?mode=ro", uri=True)
 
@@ -265,7 +331,7 @@ def get_fit_sources():
     if not SPECTRAL_DB.exists():
         if not _fit_cache["missing_logged"]:
             logging.warning(
-                "Spectral-fit supplement %s is missing; run python -m imbh.prepare_main_catalog "
+                "Spectral-fit supplement %s is missing; run python -m ecsc.prepare_main_catalog "
                 "with the base FITS and both results files.",
                 SPECTRAL_DB,
             )
@@ -1014,33 +1080,135 @@ def home():
 
 @app.route("/about")
 def about():
-    return render_template("about.html")
+    return render_template(
+        "site_page.html",
+        page_title="About enhanced CSC",
+        intro="Enhanced CSC brings together a public sky view and tools for exploring the Chandra Source Catalog AGN sample.",
+        sections=[
+            {
+                "title": "Explore the catalog",
+                "text": "Browse source positions on the sky, then sign in to search catalog properties, view source details, and download data.",
+                "href": url_for("source_search"),
+                "link_text": "Search sources",
+            },
+            {
+                "title": "Data and methods",
+                "text": "The catalog pages describe the available data products and how the source catalog and spectral-fit supplement are organized.",
+                "href": url_for("overview"),
+                "link_text": "Catalog overview",
+            },
+        ],
+    )
 
 
 @app.route("/skyviewer")
 def skyviewer():
     return render_template(
         "skyviewer.html",
-        signed_in="imbh_uid" in session,
+        signed_in="ecsc_uid" in session,
         advanced_url=url_for("source_search"),
-        login_url=url_for("imbh.login", next=url_for("source_search")),
+        login_url=url_for("ecsc.login", next=url_for("source_search")),
     )
 
 @app.route("/about/credits")
 def credits(): 
-    return render_template("about/credits.html")
+    return render_template(
+        "site_page.html",
+        page_title="Credits",
+        intro="This site presents Chandra Source Catalog AGN data alongside supplementary multiwavelength measurements and spectral-fit products.",
+        sections=[
+            {
+                "title": "Source data",
+                "text": "Please consult the documentation and original publications associated with each source catalog and data product when using these data in research.",
+                "href": url_for("organization"),
+                "link_text": "Catalog organization",
+            },
+            {
+                "title": "Questions or corrections",
+                "text": "For questions about this site or its data, use the contact page.",
+                "href": url_for("contact"),
+                "link_text": "Contact us",
+            },
+        ],
+    )
 @app.route("/about/team")
 def team(): 
-    return render_template("about/our_team.html")
+    return render_template(
+        "site_page.html",
+        page_title="Our team",
+        intro="The enhanced CSC site is maintained by the research team responsible for the AGN sample and its supporting data products.",
+        sections=[
+            {
+                "title": "Get in touch",
+                "text": "For project or website questions, please use the contact page.",
+                "href": url_for("contact"),
+                "link_text": "Contact us",
+            },
+        ],
+    )
 @app.route("/about/users")
 def users(): 
-    return render_template("about/our_users.html")
+    return render_template(
+        "site_page.html",
+        page_title="Our users",
+        intro="The catalog is intended for researchers and other users exploring Chandra AGN sources and related data.",
+        sections=[
+            {
+                "title": "Accessing protected features",
+                "text": "Sky positions are publicly viewable. Sign in to open source details, run catalog searches, and download data. New accounts require administrator approval.",
+                "href": url_for("ecsc.login"),
+                "link_text": "Sign in or create an account",
+            },
+            {
+                "title": "Using the data",
+                "text": "See the catalog overview and organization pages for information about the available products.",
+                "href": url_for("overview"),
+                "link_text": "Catalog overview",
+            },
+        ],
+    )
 @app.route("/behind_the_scenes/analysis")
 def analysis(): 
-    return render_template("behind_the_scenes/analysis.html")
+    return render_template(
+        "site_page.html",
+        page_title="Analysis",
+        intro="The site combines source-catalog properties with a separate supplement of spectral-fit measurements.",
+        sections=[
+            {
+                "title": "Catalog search",
+                "text": "Search the full catalog by source name, position, and available numeric or classification fields.",
+                "href": url_for("source_search"),
+                "link_text": "Search sources",
+            },
+            {
+                "title": "Spectral-fit data",
+                "text": "The spectral-fit supplement contains measurements keyed to catalog sources; its data product and fields are described in the catalog overview.",
+                "href": url_for("overview"),
+                "link_text": "Catalog overview",
+            },
+        ],
+    )
 @app.route("/behind_the_scenes/processing")
 def processing(): 
-    return render_template("behind_the_scenes/processing.html")
+    return render_template(
+        "site_page.html",
+        page_title="Processing",
+        intro="Catalog and spectral data are prepared as separate products so that source properties and spectral measurements can be maintained and distributed independently.",
+        sections=[
+            {
+                "title": "Source catalog",
+                "text": "The prepared FITS catalog provides the base source list and catalog properties used by the sky viewer and search tools.",
+                "href": url_for("organization"),
+                "link_text": "Catalog organization",
+            },
+            {
+                "title": "Spectra and fits",
+                "text": "The spectral supplement adds fit measurements and availability metadata for matched sources.",
+                "href": url_for("overview"),
+                "link_text": "Catalog overview",
+            },
+        ],
+    )
 @app.route("/data_access/download")
 @login_required
 def download():
@@ -1060,6 +1228,8 @@ def download():
         source_count=source_count,
         fit_count=fit_count,
         has_spectral_db=SPECTRAL_DB.exists(),
+        has_spectral_fits=SPECTRAL_FITS_FILE.is_file(),
+        has_nbursts_archive=NBURSTS_ARCHIVE.is_file(),
     )
 
 
@@ -1079,6 +1249,96 @@ def download_spectral_fits():
         as_attachment=True,
         download_name="CSC_AGN_spectral_fits.sqlite",
         mimetype="application/vnd.sqlite3",
+    )
+
+
+@app.route("/data_access/download/spectral-information")
+@login_required
+def download_spectral_information_fits():
+    if not SPECTRAL_FITS_FILE.is_file():
+        abort(
+            503,
+            description=(
+                "The eCSC spectral-information FITS file is not available on this server. "
+                "Place eCSC_spectral_information.fits in the configured data directory."
+            ),
+        )
+    return send_file(
+        SPECTRAL_FITS_FILE,
+        as_attachment=True,
+        download_name="eCSC_spectral_information.fits",
+        mimetype="application/fits",
+    )
+
+
+@app.route("/data_access/download/nbursts-spectra")
+@login_required
+def download_nbursts_spectra():
+    if not NBURSTS_ARCHIVE.is_file():
+        abort(
+            503,
+            description=(
+                "The NBURSTS bulk archive is not available yet. "
+                "Build it with python -m ecsc.build_nbursts_archive."
+            ),
+        )
+    return send_file(
+        NBURSTS_ARCHIVE,
+        as_attachment=True,
+        download_name="eCSC_NBURSTS_spectra.zip",
+        mimetype="application/zip",
+    )
+
+
+@app.route("/data_access/download/spectral-fits.csv")
+@login_required
+def download_spectral_fits_csv():
+    if not SPECTRAL_DB.exists():
+        abort(503, description="The spectral-fit supplement has not been built on this server.")
+
+    def generate():
+        connection = _spectral_connection()
+        try:
+            keys = dict.fromkeys(("CSC_ID", "fit_source"))
+            for (data_json,) in connection.execute(
+                "SELECT data_json FROM spectral_fits ORDER BY rowid"
+            ):
+                for column in json.loads(data_json):
+                    keys.setdefault(column, None)
+
+            columns = list(keys)
+            buffer = io.StringIO(newline="")
+            writer = csv.DictWriter(
+                buffer, fieldnames=columns, extrasaction="ignore",
+                delimiter=",", quotechar='"', quoting=csv.QUOTE_MINIMAL,
+                lineterminator="\n",
+            )
+            writer.writeheader()
+            yield buffer.getvalue()
+            buffer.seek(0)
+            buffer.truncate(0)
+
+            cursor = connection.execute(
+                "SELECT source_name, fit_source, data_json "
+                "FROM spectral_fits ORDER BY source_name"
+            )
+            for source_name, fit_source, data_json in cursor:
+                row = {
+                    "CSC_ID": source_name,
+                    "fit_source": fit_source,
+                }
+                row.update(json.loads(data_json))
+                writer.writerow(row)
+                yield buffer.getvalue()
+                buffer.seek(0)
+                buffer.truncate(0)
+        finally:
+            connection.close()
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="CSC_AGN_spectral_fits.csv"'},
     )
 
 
@@ -1145,10 +1405,37 @@ def download_catalog_csv():
     )
 @app.route("/data_access/organization")
 def organization(): 
-    return render_template("data_access/organization.html")
+    return render_template(
+        "data_access/organization.html",
+        catalog_columns=get_catalog_column_info(),
+    )
 @app.route("/data_access/overview")
 def overview(): 
-    return render_template("data_access/overview.html")
+    return render_template(
+        "site_page.html",
+        page_title="Catalog overview",
+        intro="The enhanced CSC site provides an interactive sky view, a searchable source catalog, and downloadable catalog and spectral-fit products.",
+        sections=[
+            {
+                "title": "Source catalog",
+                "text": "The prepared FITS catalog supplies the source list and base properties, including Chandra positions and available multiwavelength measurements.",
+                "href": url_for("organization"),
+                "link_text": "Catalog organization",
+            },
+            {
+                "title": "Spectral-fit supplement",
+                "text": "The supplementary SQLite database contains spectral-fit measurements and source metadata. A CSV download combines catalog columns with selected fit metadata.",
+                "href": url_for("download"),
+                "link_text": "Main catalog downloads (sign in)",
+            },
+            {
+                "title": "Access",
+                "text": "Sky positions are public; sign-in is required for source details, catalog searches, and data downloads.",
+                "href": url_for("ecsc.login"),
+                "link_text": "Sign in or create an account",
+            },
+        ],
+    )
 @app.route('/contact')
 def contact(): 
     return render_template('contact.html')
@@ -1156,7 +1443,7 @@ def contact():
 
 @app.route("/api/data")
 def api_data():
-    signed_in = "imbh_uid" in session
+    signed_in = "ecsc_uid" in session
     key = (
         DATA_FILE.stat().st_mtime_ns,
         SPECTRAL_DB.stat().st_mtime_ns if signed_in and SPECTRAL_DB.exists() else None,

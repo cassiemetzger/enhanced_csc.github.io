@@ -1,0 +1,64 @@
+{% extends "index.html" %}
+{% block title %}Catalog organization | enhanced CSC{% endblock %}
+{% block head %}
+<style>
+  .catalog-columns { max-width: 100%; }
+  .catalog-columns summary { cursor: pointer; color: var(--accent); margin: 14px 0; }
+  .catalog-columns .table-scroll { max-height: 70vh; overflow: auto; border: 1px solid var(--line); }
+  .catalog-columns table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .catalog-columns th, .catalog-columns td {
+    padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left;
+  }
+  .catalog-columns th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  .catalog-columns td.bound { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
+
+{% block content %}
+<main>
+  <h1>Catalog organization</h1>
+  <p> We have prepared a FITS catalog containing 176500 sources and {{ catalog_columns|length }} columns. 
+    For each CSC source, we include photometric, spectroscopic, and variability information. 
+    We then crossmatch each source with the WISE, SDSS (incl. LEGACY), DESI, and PanSTARRS catalogs. 
+    We include photometric and, when available, spectroscopic information from each catalog. 
+  </p>
+  <p> 
+   Below, we display the {{ catalog_columns|length }} available columns, their corresponding units, 
+  and upper and lower values found in our data set. </p>
+
+  <section class="catalog-columns">
+    <details>
+      <summary>Show all {{ catalog_columns|length }} FITS catalog quantities</summary>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Quantity / FITS column</th>
+              <th scope="col">Unit</th>
+              <th scope="col">Lower bound</th>
+              <th scope="col">Upper bound</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for column in catalog_columns %}
+            <tr>
+              <td>{{ column.name }}</td>
+              <td>{{ column.unit }}</td>
+              <td class="bound">{{ column.lower }}</td>
+              <td class="bound">{{ column.upper }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <h2>Search and spectral-fit data</h2>
+  <p>The search interface provides filters and selectable result columns.</p>
+  <p><a href="{{ url_for('source_search') }}">Search sources</a></p>
+  <p>The separate SQLite supplement stores spectral measurements keyed to catalog sources,
+     including fit provenance and availability fields.</p>
+  <p><a href="{{ url_for('overview') }}">Catalog overview</a></p>
+</main>
+{% endblock %}

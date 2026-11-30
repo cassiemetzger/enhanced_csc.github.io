@@ -1,0 +1,45 @@
+/* ECSC account portal -- built on the site's theme variables from index.html
+   (--bg --ink --muted --line --accent --panel) */
+main.ecsc { max-width: 1280px; }
+.ecsc h1 { font-size: 24px; margin: 0 0 4px; }
+.ecsc h2 { font-size: 17px; margin: 0 0 10px; }
+.ecsc .muted, .ecsc p.muted { color: var(--muted); }
+.ecsc .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ecsc .between { justify-content: space-between; }
+.ecsc .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; margin: 16px 0; }
+.ecsc .card.narrow { max-width: 400px; margin: 40px auto; }
+.ecsc label { display: block; margin: 10px 0; font-size: 14px; color: var(--muted); }
+.ecsc input, .ecsc select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+                            background: var(--bg); color: var(--ink); }
+.ecsc label input { display: block; width: 100%; margin-top: 4px; }
+.ecsc input[type=checkbox] { display: inline; width: auto; }
+.ecsc .btn { display: inline-block; font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px;
+             background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; }
+.ecsc .btn:hover { background: #1c2230; }
+.ecsc .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ecsc .btn.primary:hover { filter: brightness(1.1); }
+.ecsc .btn.small { padding: 3px 9px; font-size: 13px; }
+.ecsc .btn:disabled { opacity: .45; cursor: not-allowed; }
+.ecsc button.link { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
+.ecsc form.inline { display: inline; }
+.ecsc .userbar { display: flex; gap: 14px; align-items: center; justify-content: flex-end; font-size: 13px;
+                 color: var(--muted); margin: -12px 0 12px; }
+.ecsc .flash { padding: 10px 14px; border-radius: 6px; margin: 10px 0; }
+.ecsc .flash.error { background: #3a1d22; color: #ff9aa5; }
+.ecsc .flash.ok { background: #16302a; color: #7fe0b4; }
+.ecsc .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.ecsc .filters .z { width: 80px; }
+.ecsc .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.ecsc table.data { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+.ecsc table.data th, .ecsc table.data td { padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
+.ecsc table.data th a { color: var(--ink); text-decoration: none; }
+.ecsc table.data tbody tr:hover { background: rgba(255,255,255,.05); }
+.ecsc td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ecsc td.c { text-align: center; }
+.ecsc .pager { display: flex; gap: 14px; align-items: center; justify-content: center; margin: 16px 0; color: var(--muted); }
+.ecsc dl.props { display: block; column-width: 340px; column-gap: 28px; margin: 0; }
+.ecsc dl.props dt { color: var(--muted); float: left; clear: left; width: 55%; overflow: hidden; text-overflow: ellipsis;
+                    padding: 3px 0; break-inside: avoid; }
+.ecsc dl.props dd { margin: 0 0 0 55%; text-align: right; font-variant-numeric: tabular-nums; padding: 3px 0; color: var(--ink); break-inside: avoid; }
+.ecsc details summary { cursor: pointer; color: var(--ink); }
+.ecsc .links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 14px; margin: 6px 0 0; }

@@ -1,5 +1,4 @@
-"""Routes for the IMBH portal blueprint (everything lives under /imbh)."""
-import os
+"""Routes for the ECSC account portal (everything lives under /ecsc)."""
 import re
 import secrets
 import sqlite3
@@ -14,10 +13,14 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import common
 
-bp = Blueprint("imbh", __name__, template_folder="templates", static_folder="static", static_url_path="/static")
+bp = Blueprint("ecsc", __name__, template_folder="templates", static_folder="static", static_url_path="/static")
 
-# registration: "closed", "code" (needs IMBH_INVITE_CODE), or "open"; all new accounts require approval
-REG_MODE = os.environ.get("IMBH_REGISTRATION", "code" if os.environ.get("IMBH_INVITE_CODE") else "open")
+# registration: "closed", "code" (needs ECSC_INVITE_CODE), or "open"; all new accounts require approval
+INVITE_CODE = common.setting("ECSC_INVITE_CODE", "IMBH_INVITE_CODE", "PORTAL_INVITE_CODE")
+REG_MODE = common.setting(
+    "ECSC_REGISTRATION", "IMBH_REGISTRATION", "PORTAL_REGISTRATION",
+    default="code" if INVITE_CODE else "open",
+)
 _USERS_SQL = """
     CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL,
         name TEXT, pw_hash TEXT NOT NULL, created REAL,
@@ -27,23 +30,23 @@ _USERS_SQL = """
 
 # ---------------------------------------------------------------- db handles
 def users_db():
-    if "imbh_udb" not in g:
+    if "ecsc_udb" not in g:
         common.DATA.mkdir(parents=True, exist_ok=True)
-        g.imbh_udb = sqlite3.connect(common.USERS_DB)
-        g.imbh_udb.row_factory = sqlite3.Row
-        g.imbh_udb.executescript(_USERS_SQL)
-        columns = {row["name"] for row in g.imbh_udb.execute("PRAGMA table_info(users)")}
+        g.ecsc_udb = sqlite3.connect(common.USERS_DB)
+        g.ecsc_udb.row_factory = sqlite3.Row
+        g.ecsc_udb.executescript(_USERS_SQL)
+        columns = {row["name"] for row in g.ecsc_udb.execute("PRAGMA table_info(users)")}
         if "approved" not in columns:
-            g.imbh_udb.execute("ALTER TABLE users ADD COLUMN approved INTEGER NOT NULL DEFAULT 1")
+            g.ecsc_udb.execute("ALTER TABLE users ADD COLUMN approved INTEGER NOT NULL DEFAULT 1")
         if "is_admin" not in columns:
-            g.imbh_udb.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
-        g.imbh_udb.commit()
-    return g.imbh_udb
+            g.ecsc_udb.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+        g.ecsc_udb.commit()
+    return g.ecsc_udb
 
 
 @bp.teardown_app_request
 def _close(_):
-    for k in ("imbh_udb",):
+    for k in ("ecsc_udb",):
         db = g.pop(k, None)
         if db is not None:
             db.close()
@@ -52,8 +55,8 @@ def _close(_):
 def login_required(f):
     @wraps(f)
     def w(*a, **k):
-        if "imbh_uid" not in session:
-            return redirect(url_for("imbh.login", next=request.full_path if request.method == "GET" else None))
+        if "ecsc_uid" not in session:
+            return redirect(url_for("ecsc.login", next=request.full_path if request.method == "GET" else None))
         return f(*a, **k)
     return w
 
@@ -61,9 +64,9 @@ def login_required(f):
 def admin_required(f):
     @wraps(f)
     def w(*a, **k):
-        uid = session.get("imbh_uid")
+        uid = session.get("ecsc_uid")
         if uid is None:
-            return redirect(url_for("imbh.login", next=request.full_path if request.method == "GET" else None))
+            return redirect(url_for("ecsc.login", next=request.full_path if request.method == "GET" else None))
         admin = users_db().execute(
             "SELECT 1 FROM users WHERE id=? AND approved=1 AND is_admin=1", (uid,)
         ).fetchone()
@@ -75,16 +78,16 @@ def admin_required(f):
 
 # ---------------------------------------------------------------- csrf + headers (blueprint-only)
 def csrf_token():
-    if "imbh_csrf" not in session:
-        session["imbh_csrf"] = secrets.token_hex(16)
-    return session["imbh_csrf"]
+    if "ecsc_csrf" not in session:
+        session["ecsc_csrf"] = secrets.token_hex(16)
+    return session["ecsc_csrf"]
 
 
 @bp.context_processor
 def _ctx():
     is_admin = False
     pending_count = 0
-    uid = session.get("imbh_uid")
+    uid = session.get("ecsc_uid")
     if uid is not None:
         admin = users_db().execute(
             "SELECT 1 FROM users WHERE id=? AND approved=1 AND is_admin=1", (uid,)
@@ -94,14 +97,14 @@ def _ctx():
             pending_count = users_db().execute(
                 "SELECT COUNT(*) FROM users WHERE approved=0"
             ).fetchone()[0]
-    return dict(csrf_token=csrf_token, imbh_reg_mode=REG_MODE,
-                imbh_is_admin=is_admin, imbh_pending_count=pending_count)
+    return dict(csrf_token=csrf_token, ecsc_reg_mode=REG_MODE,
+                ecsc_is_admin=is_admin, ecsc_pending_count=pending_count)
 
 
 @bp.before_request
 def _csrf():
     if request.method == "POST":
-        sent, expected = request.form.get("csrf", ""), session.get("imbh_csrf")
+        sent, expected = request.form.get("csrf", ""), session.get("ecsc_csrf")
         if not expected or not secrets.compare_digest(sent, expected):
             abort(400, "Bad CSRF token")
 
@@ -110,7 +113,7 @@ def _csrf():
 def _headers(r):
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "same-origin"
-    if "imbh_uid" in session:
+    if "ecsc_uid" in session:
         r.headers["Cache-Control"] = "private, no-store"
     return r
 
@@ -138,15 +141,15 @@ def login():
             if u and check_password_hash(u["pw_hash"], request.form.get("password", "")):
                 if not u["approved"]:
                     flash("Your account request is awaiting approval.", "info")
-                    return render_template("imbh/login.html")
+                    return render_template("ecsc/login.html")
                 session.clear()
-                session["imbh_uid"], session["imbh_email"] = u["id"], u["email"]
+                session["ecsc_uid"], session["ecsc_email"] = u["id"], u["email"]
                 session.permanent = True
                 return redirect(_safe_next(request.args.get("next")))
             users_db().execute("INSERT INTO attempts VALUES (?,?)", (key, time.time()))
             users_db().commit()
             flash("Invalid email or password.", "error")
-    return render_template("imbh/login.html")
+    return render_template("ecsc/login.html")
 
 
 @bp.route("/register", methods=["GET", "POST"])
@@ -162,7 +165,7 @@ def register():
         elif len(pw) < 10:
             err = "Password must be at least 10 characters."
         elif REG_MODE == "code" and not secrets.compare_digest(
-                request.form.get("code", ""), os.environ.get("IMBH_INVITE_CODE", "\0")):
+                request.form.get("code", ""), INVITE_CODE or "\0"):
             err = "Invalid invite code."
         elif users_db().execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
             err = "An account with that email already exists."
@@ -175,21 +178,21 @@ def register():
             )
             users_db().commit()
             flash("Your account request was submitted. You can sign in once it has been approved.", "ok")
-            return redirect(url_for("imbh.login"))
-    return render_template("imbh/register.html")
+            return redirect(url_for("ecsc.login"))
+    return render_template("ecsc/register.html")
 
 
 @bp.route("/logout", methods=["POST"])
 def logout():
     session.clear()
-    return redirect(url_for("imbh.login"))
+    return redirect(url_for("ecsc.login"))
 
 
 @bp.cli.command("add-user")
 @click.argument("email")
 @click.option("--password", prompt=True, hide_input=True, confirmation_prompt=True)
 def add_user(email, password):
-    """Create (or reset the password of) a user:  flask --app app imbh add-user you@inst.edu"""
+    """Create a user or reset an existing user's password."""
     common.DATA.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(common.USERS_DB)
     db.executescript(_USERS_SQL)
@@ -240,7 +243,7 @@ def admin_accounts():
     rows = users_db().execute(
         "SELECT id,email,name,created FROM users WHERE approved=0 ORDER BY created,id"
     ).fetchall()
-    return render_template("imbh/admin_accounts.html", requests=rows)
+    return render_template("ecsc/admin_accounts.html", requests=rows)
 
 
 @bp.route("/admin/accounts/<int:user_id>/approve", methods=["POST"])
@@ -251,7 +254,7 @@ def approve_account(user_id):
     ).rowcount
     users_db().commit()
     flash("Account approved." if changed else "That request is no longer pending.", "ok" if changed else "info")
-    return redirect(url_for("imbh.admin_accounts"))
+    return redirect(url_for("ecsc.admin_accounts"))
 
 
 @bp.route("/admin/accounts/<int:user_id>/reject", methods=["POST"])
@@ -262,10 +265,10 @@ def reject_account(user_id):
     ).rowcount
     users_db().commit()
     flash("Account request rejected." if changed else "That request is no longer pending.", "ok" if changed else "info")
-    return redirect(url_for("imbh.admin_accounts"))
+    return redirect(url_for("ecsc.admin_accounts"))
 
 
 bp.add_app_template_filter(
     lambda value: datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M") if value else "—",
-    "imbh_datetime",
+    "ecsc_datetime",
 )
