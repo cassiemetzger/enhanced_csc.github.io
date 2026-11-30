@@ -23,7 +23,7 @@ REG_MODE = common.setting(
 )
 _USERS_SQL = """
     CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL,
-        name TEXT, pw_hash TEXT NOT NULL, created REAL,
+        name TEXT, institution TEXT, pw_hash TEXT NOT NULL, created REAL,
         approved INTEGER NOT NULL DEFAULT 1, is_admin INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS attempts (key TEXT, ts REAL);"""
 
@@ -36,6 +36,8 @@ def users_db():
         g.ecsc_udb.row_factory = sqlite3.Row
         g.ecsc_udb.executescript(_USERS_SQL)
         columns = {row["name"] for row in g.ecsc_udb.execute("PRAGMA table_info(users)")}
+        if "institution" not in columns:
+            g.ecsc_udb.execute("ALTER TABLE users ADD COLUMN institution TEXT")
         if "approved" not in columns:
             g.ecsc_udb.execute("ALTER TABLE users ADD COLUMN approved INTEGER NOT NULL DEFAULT 1")
         if "is_admin" not in columns:
@@ -159,9 +161,14 @@ def register():
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()
         pw = request.form.get("password", "")
+        institution = request.form.get("institution", "").strip()
         err = None
         if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
             err = "Enter a valid email address."
+        elif not institution:
+            err = "Enter your institution."
+        elif len(institution) > 200:
+            err = "Institution must be 200 characters or fewer."
         elif len(pw) < 10:
             err = "Password must be at least 10 characters."
         elif REG_MODE == "code" and not secrets.compare_digest(
@@ -173,8 +180,14 @@ def register():
             flash(err, "error")
         else:
             users_db().execute(
-                "INSERT INTO users (email,name,pw_hash,created,approved) VALUES (?,?,?,?,0)",
-                (email, request.form.get("name", "").strip(), generate_password_hash(pw), time.time())
+                "INSERT INTO users (email,name,institution,pw_hash,created,approved) VALUES (?,?,?,?,?,0)",
+                (
+                    email,
+                    request.form.get("name", "").strip(),
+                    institution,
+                    generate_password_hash(pw),
+                    time.time(),
+                )
             )
             users_db().commit()
             flash("Your account request was submitted. You can sign in once it has been approved.", "ok")
@@ -241,7 +254,7 @@ def catalog():
 @admin_required
 def admin_accounts():
     rows = users_db().execute(
-        "SELECT id,email,name,created FROM users WHERE approved=0 ORDER BY created,id"
+        "SELECT id,email,name,institution,created FROM users WHERE approved=0 ORDER BY created,id"
     ).fetchall()
     return render_template("ecsc/admin_accounts.html", requests=rows)
 

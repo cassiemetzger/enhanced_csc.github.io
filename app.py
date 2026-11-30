@@ -1112,103 +1112,19 @@ def skyviewer():
 
 @app.route("/about/credits")
 def credits(): 
-    return render_template(
-        "site_page.html",
-        page_title="Credits",
-        intro="This site presents Chandra Source Catalog AGN data alongside supplementary multiwavelength measurements and spectral-fit products.",
-        sections=[
-            {
-                "title": "Source data",
-                "text": "Please consult the documentation and original publications associated with each source catalog and data product when using these data in research.",
-                "href": url_for("organization"),
-                "link_text": "Catalog organization",
-            },
-            {
-                "title": "Questions or corrections",
-                "text": "For questions about this site or its data, use the contact page.",
-                "href": url_for("contact"),
-                "link_text": "Contact us",
-            },
-        ],
-    )
+    return render_template("site_page.html", page_title="Credits")
 @app.route("/about/team")
 def team(): 
-    return render_template(
-        "site_page.html",
-        page_title="Our team",
-        intro="The enhanced CSC site is maintained by the research team responsible for the AGN sample and its supporting data products.",
-        sections=[
-            {
-                "title": "Get in touch",
-                "text": "For project or website questions, please use the contact page.",
-                "href": url_for("contact"),
-                "link_text": "Contact us",
-            },
-        ],
-    )
+    return render_template("site_page.html", page_title="Our team")
 @app.route("/about/users")
 def users(): 
-    return render_template(
-        "site_page.html",
-        page_title="Our users",
-        intro="The catalog is intended for researchers and other users exploring Chandra AGN sources and related data.",
-        sections=[
-            {
-                "title": "Accessing protected features",
-                "text": "Sky positions are publicly viewable. Sign in to open source details, run catalog searches, and download data. New accounts require administrator approval.",
-                "href": url_for("ecsc.login"),
-                "link_text": "Sign in or create an account",
-            },
-            {
-                "title": "Using the data",
-                "text": "See the catalog overview and organization pages for information about the available products.",
-                "href": url_for("overview"),
-                "link_text": "Catalog overview",
-            },
-        ],
-    )
+    return render_template("site_page.html", page_title="Our users")
 @app.route("/behind_the_scenes/analysis")
 def analysis(): 
-    return render_template(
-        "site_page.html",
-        page_title="Analysis",
-        intro="The site combines source-catalog properties with a separate supplement of spectral-fit measurements.",
-        sections=[
-            {
-                "title": "Catalog search",
-                "text": "Search the full catalog by source name, position, and available numeric or classification fields.",
-                "href": url_for("source_search"),
-                "link_text": "Search sources",
-            },
-            {
-                "title": "Spectral-fit data",
-                "text": "The spectral-fit supplement contains measurements keyed to catalog sources; its data product and fields are described in the catalog overview.",
-                "href": url_for("overview"),
-                "link_text": "Catalog overview",
-            },
-        ],
-    )
+    return render_template("site_page.html", page_title="Analysis")
 @app.route("/behind_the_scenes/processing")
 def processing(): 
-    return render_template(
-        "site_page.html",
-        page_title="Processing",
-        intro="Catalog and spectral data are prepared as separate products so that source properties and spectral measurements can be maintained and distributed independently.",
-        sections=[
-            {
-                "title": "Source catalog",
-                "text": "The prepared FITS catalog provides the base source list and catalog properties used by the sky viewer and search tools.",
-                "href": url_for("organization"),
-                "link_text": "Catalog organization",
-            },
-            {
-                "title": "Spectra and fits",
-                "text": "The spectral supplement adds fit measurements and availability metadata for matched sources.",
-                "href": url_for("overview"),
-                "link_text": "Catalog overview",
-            },
-        ],
-    )
+    return render_template("site_page.html", page_title="Processing")
 @app.route("/data_access/download")
 @login_required
 def download():
@@ -1411,31 +1327,7 @@ def organization():
     )
 @app.route("/data_access/overview")
 def overview(): 
-    return render_template(
-        "site_page.html",
-        page_title="Catalog overview",
-        intro="The enhanced CSC site provides an interactive sky view, a searchable source catalog, and downloadable catalog and spectral-fit products.",
-        sections=[
-            {
-                "title": "Source catalog",
-                "text": "The prepared FITS catalog supplies the source list and base properties, including Chandra positions and available multiwavelength measurements.",
-                "href": url_for("organization"),
-                "link_text": "Catalog organization",
-            },
-            {
-                "title": "Spectral-fit supplement",
-                "text": "The supplementary SQLite database contains spectral-fit measurements and source metadata. A CSV download combines catalog columns with selected fit metadata.",
-                "href": url_for("download"),
-                "link_text": "Main catalog downloads (sign in)",
-            },
-            {
-                "title": "Access",
-                "text": "Sky positions are public; sign-in is required for source details, catalog searches, and data downloads.",
-                "href": url_for("ecsc.login"),
-                "link_text": "Sign in or create an account",
-            },
-        ],
-    )
+    return render_template("site_page.html", page_title="Catalog overview")
 @app.route('/contact')
 def contact(): 
     return render_template('contact.html')

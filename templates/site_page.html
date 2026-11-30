@@ -4,8 +4,10 @@
 {% block content %}
 <main>
   <h1>{{ page_title }}</h1>
+  {% if intro is defined and intro %}
   <p>{{ intro }}</p>
-  {% for section in sections %}
+  {% endif %}
+  {% for section in sections|default([]) %}
   <section>
     <h2>{{ section.title }}</h2>
     <p>{{ section.text }}</p>
