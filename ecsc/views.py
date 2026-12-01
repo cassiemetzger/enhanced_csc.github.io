@@ -253,10 +253,17 @@ def catalog():
 @bp.route("/admin/accounts")
 @admin_required
 def admin_accounts():
-    rows = users_db().execute(
+    db = users_db()
+    rows = db.execute(
         "SELECT id,email,name,institution,created FROM users WHERE approved=0 ORDER BY created,id"
     ).fetchall()
-    return render_template("ecsc/admin_accounts.html", requests=rows)
+    approved_users = db.execute(
+        "SELECT email,name,institution,created,is_admin FROM users "
+        "WHERE approved=1 ORDER BY created DESC,id DESC"
+    ).fetchall()
+    return render_template(
+        "ecsc/admin_accounts.html", requests=rows, users=approved_users
+    )
 
 
 @bp.route("/admin/accounts/<int:user_id>/approve", methods=["POST"])

@@ -1,7 +1,20 @@
 {% extends "index.html" %}
 {% set active = 'home' %}
 
+{% block title %} eCSC | Home
+{% endblock %}
+{% block head %}
+<style>
+  .home-intro { text-align: center; }
+  .home-intro h1 { margin: 0 0 4px; }
+  .home-intro p { margin: 0; }
+</style>
+{% endblock %}
 {% block content %}
+<main class="home-intro">
+  <h1>The enhanced <em>Chandra</em> Source Catalog</h1>
+  <p>Release 2.2</p>
+</main>
 <section class="viewer" aria-label="Sky viewer">
   <iframe src="/skyviewer" title="Sky viewer"></iframe>
 </section>

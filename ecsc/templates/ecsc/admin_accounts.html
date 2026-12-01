@@ -6,11 +6,12 @@
   {% include "ecsc/_bar.html" %}
   <div class="row between">
     <div>
-      <h1>Account requests</h1>
-      <p class="muted">Approve requests to grant access, or reject them to remove the pending account.</p>
+      <h1>Accounts</h1>
+      <p class="muted">Review pending requests and view approved accounts.</p>
     </div>
   </div>
 
+  <h2>Pending requests</h2>
   <div class="tablewrap">
     <table class="data">
       <thead><tr><th>Name</th><th>Institution</th><th>Email</th><th>Requested</th><th>Actions</th></tr></thead>
@@ -34,6 +35,26 @@
         </tr>
       {% else %}
         <tr><td colspan="5" class="muted">No pending account requests.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Approved users ({{ users|length }})</h2>
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Name</th><th>Institution</th><th>Email</th><th>Account created</th><th>Access</th></tr></thead>
+      <tbody>
+      {% for user in users %}
+        <tr>
+          <td>{{ user["name"] or "—" }}</td>
+          <td>{{ user["institution"] or "—" }}</td>
+          <td>{{ user["email"] }}</td>
+          <td>{{ user["created"]|ecsc_datetime }}</td>
+          <td>{{ "Admin" if user["is_admin"] else "User" }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="muted">No approved users yet.</td></tr>
       {% endfor %}
       </tbody>
     </table>
