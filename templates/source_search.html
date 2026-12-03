@@ -16,6 +16,7 @@
   .quick-search .quick-coordinates legend { padding: 0 6px; color: var(--ink); font-size: 14px; font-weight: 650; }
   .name-field input { min-height: 48px; font-size: 17px; }
   .search-grid { display: grid; grid-template-columns: repeat(4, minmax(130px, 1fr)); gap: 14px; margin-top: 18px; }
+  .coordinate-search { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); gap: 14px; margin-top: 18px; }
   .range-group { display: grid; gap: 7px; }
   .range-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .range-inputs input { min-width: 0; }
@@ -23,10 +24,12 @@
   .filter-section h2, .advanced-panel h2 { font-size: 16px; margin: 0 0 11px; }
   .filter-groups { display: grid; grid-template-columns: repeat(4, minmax(170px, 1fr)); gap: 14px; }
   .filter-group { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .filter-group[hidden] { display: none; }
   .filter-group h3 { font-size: 13px; margin: 0 0 9px; }
   .check-list { display: flex; flex-wrap: wrap; gap: 7px; }
   .check-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 9px; color: var(--ink); font-size: 13px; cursor: pointer; }
   .check-pill input { accent-color: #8a71c6; margin: 0; }
+  .check-pill i { width: 9px; height: 9px; border-radius: 50%; }
   .search-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
   .advanced-link { margin: 16px 0 0; }
   .advanced-panel { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
@@ -63,12 +66,12 @@
   .advanced-table th, .advanced-table td { white-space: nowrap; }
   .tablewrap { overflow: auto; max-height: 72vh; }
   @media (max-width: 850px) {
-    .search-grid { grid-template-columns: repeat(2, minmax(130px, 1fr)); }
+    .search-grid, .coordinate-search { grid-template-columns: repeat(2, minmax(130px, 1fr)); }
     .filter-groups { grid-template-columns: repeat(2, minmax(150px, 1fr)); }
     .quick-search .quick-coordinates { grid-template-columns: repeat(2, minmax(130px, 1fr)); }
   }
   @media (max-width: 520px) {
-    .search-grid, .filter-groups { grid-template-columns: 1fr; }
+    .search-grid, .coordinate-search, .filter-groups { grid-template-columns: 1fr; }
     .quick-search .quick-coordinates { grid-template-columns: 1fr; }
     .source-coords { flex-direction: column; gap: 1px; }
   }
@@ -172,16 +175,28 @@
   {% else %}
   <h1>Search sources</h1>
   <p class="search-intro">Find sources in the full CSC AGN catalog and refine by position, classification, or measured quantities.</p>
+  <p class="search-intro">Searching and browsing results is public. Sign in to open full source details or download catalog files.</p>
 
   <form method="get" class="search-card" id="source-search-form">
     <label class="field-label name-field">Source name
       <input type="text" name="q" placeholder="Enter all or part of a source name" value="{{ query }}">
     </label>
 
+    <div class="coordinate-search">
+      <label class="field-label">Right ascension (deg)
+        <input type="number" step="any" min="0" max="359.999999" name="ra" value="{{ center_ra }}" placeholder="e.g. 10.68">
+      </label>
+      <label class="field-label">Declination (deg)
+        <input type="number" step="any" min="-90" max="90" name="dec" value="{{ center_dec }}" placeholder="e.g. 41.27">
+      </label>
+      <label class="field-label">Search radius (arcseconds)
+        <input type="number" step="any" min="0.001" max="648000" name="radius_arcsec" value="{{ radius_arcsec }}" placeholder="60 (default)">
+      </label>
+    </div>
+    <p class="advanced-help">Enter both coordinates to search around a position. If the radius is blank, it defaults to 60 arcseconds.</p>
+
     <div class="search-grid">
       {% for label, low_key, high_key, low_value, high_value, step in [
-        ('Right ascension (deg)', 'ra_min', 'ra_max', ra_min, ra_max, 'any'),
-        ('Declination (deg)', 'dec_min', 'dec_max', dec_min, dec_max, 'any'),
         ('X-ray luminosity (erg/s)', 'lum_min', 'lum_max', lum_min, lum_max, 'any'),
         ('Redshift', 'redshift_min', 'redshift_max', redshift_min, redshift_max, 'any')
       ] %}
@@ -196,50 +211,66 @@
     </div>
 
     <section class="filter-section" aria-labelledby="classification-title">
-      <h2 id="classification-title">Source classifications</h2>
+      <h2 id="classification-title">Primary source filters</h2>
       <div class="filter-groups">
         <div class="filter-group">
-          <h3>Source category</h3>
-          <p class="advanced-help">AGN includes a source flagged by the IR wedge, IR line, or optical BPT AGN classification. Multiple selections are combined.</p>
+          <label class="field-label" for="source-type">Source type</label>
+          <select id="source-type" name="category">
+            <option value="">All source types</option>
+            <option value="agn" {{ 'selected' if 'agn' in category_filter }}>AGN</option>
+            <option value="starforming" {{ 'selected' if 'starforming' in category_filter }}>Star-forming</option>
+            <option value="composite" {{ 'selected' if 'composite' in category_filter }}>Composite</option>
+            <option value="liner" {{ 'selected' if 'liner' in category_filter }}>LINER</option>
+          </select>
+        </div>
+        <fieldset class="filter-group" id="agn-identification" {% if 'agn' not in category_filter %}hidden disabled{% endif %}>
+          <legend>AGN identification</legend>
+          <p class="advanced-help">Matches the selected X-ray, IR, and optical AGN criteria.</p>
           <div class="check-list">
-            {% for value, label in [
-              ('agn', 'AGN (any method)'),
-              ('starforming', 'Star-forming (BPT)'),
-              ('composite', 'Composite (BPT)'),
-              ('liner', 'LINER (BPT)')
-            ] %}
-              <label class="check-pill"><input type="checkbox" name="category" value="{{ value }}" {{ 'checked' if value in category_filter }}> {{ label }}</label>
+            <label class="check-pill"><input type="checkbox" name="agn_method" value="xray" {{ 'checked' if 'xray' in agn_method_filter }}><i style="background:#2878d0"></i> X-ray AGN (Fabbiano+1989)</label>
+            <label class="check-pill"><input type="checkbox" name="agn_method" value="wedge" {{ 'checked' if 'wedge' in agn_method_filter }}><i style="background:#d94848"></i> IR AGN (Mateos+2012)</label>
+            <label class="check-pill"><input type="checkbox" name="agn_method" value="line" {{ 'checked' if 'line' in agn_method_filter }}><i style="background:#d94848"></i> IR AGN (Assef+2018)</label>
+            <label class="check-pill"><input type="checkbox" name="agn_method" value="optical" {{ 'checked' if 'optical' in agn_method_filter }}><i style="background:#27965a"></i> Optical AGN (Baldwin+1981)</label>
+          </div>
+        </fieldset>
+        <fieldset class="filter-group">
+          <legend>Data availability</legend>
+          <label class="check-pill">
+            <input type="checkbox" name="has_spectral_fit" value="1"
+                   {{ 'checked' if has_spectral_fit }} {% if not spectral_catalog_available %}disabled{% endif %}>
+            Has spectral fit
+          </label>
+          <p class="advanced-help">We fit the spectrum of this source.</p>
+          <label class="check-pill">
+            <input type="checkbox" name="has_spectrum" value="1"
+                   {{ 'checked' if has_spectrum }} {% if not spectral_catalog_available %}disabled{% endif %}>
+            Has a spectrum
+          </label>
+          <p class="advanced-help">Source has a spectrum available in either SDSS or DESI.</p>
+          {% if not spectral_catalog_available %}
+          <p class="advanced-help">Spectral filters are unavailable because the spectral information FITS is missing.</p>
+          {% endif %}
+        </fieldset>
+        <div class="filter-group">
+          <label class="field-label" for="detected-band">Detected in</label>
+          <select id="detected-band" name="detected_band">
+            <option value="" {{ 'selected' if not detected_band }}>Any wavelength</option>
+            <option value="optical" {{ 'selected' if detected_band == 'optical' }}>Optical</option>
+            <option value="ir" {{ 'selected' if detected_band == 'ir' }}>IR</option>
+            <option value="multiwavelength" {{ 'selected' if detected_band == 'multiwavelength' }}>Multiwavelength</option>
+          </select>
+          <label class="field-label" for="detected-catalog">Catalog</label>
+          <select id="detected-catalog" name="detected_catalog">
+            <option value="">{{ 'Any ' ~ detected_band ~ ' catalog' if detected_band else 'Any catalog' }}</option>
+            {% for band, catalogs in detected_catalogs.items() %}
+              {% for value, label in catalogs %}
+            <option value="{{ value }}" data-band="{{ band }}"
+                    {{ 'selected' if detected_catalog == value }}>{{ label }}</option>
+              {% endfor %}
             {% endfor %}
-          </div>
+          </select>
+          <p class="advanced-help">“Any” matches a source in at least one catalog for the selected wavelength.</p>
         </div>
-        <div class="filter-group">
-          <h3>AGN identification</h3>
-          <p class="advanced-help">Select one or more AGN methods. These refine the category filter when one is selected.</p>
-          <div class="check-list">
-            {% for value, label in [
-              ('wedge', 'IR AGN: wedge'),
-              ('line', 'IR AGN: line'),
-              ('optical', 'Optical AGN: BPT'),
-              ('xray', 'X-ray AGN')
-            ] %}
-              <label class="check-pill"><input type="checkbox" name="agn_method" value="{{ value }}" {{ 'checked' if value in agn_method_filter }}> {{ label }}</label>
-            {% endfor %}
-          </div>
-        </div>
-        <div class="filter-group">
-          <h3>AGN type</h3>
-          <p class="advanced-help">From the catalog’s <code>type1_candidate</code> flag. Type 2 here means not marked as a Type 1 candidate.</p>
-          <div class="check-list">
-            <label class="check-pill"><input type="checkbox" name="type1" value="1" {{ 'checked' if '1' in type_filter }}> Type 1 candidate</label>
-            <label class="check-pill"><input type="checkbox" name="type1" value="2" {{ 'checked' if '2' in type_filter }}> Type 2 / not Type 1</label>
-          </div>
-        </div>
-        <div class="filter-group">
-          <h3>NBURSTS file</h3>
-          <div class="check-list">
-            <label class="check-pill"><input type="checkbox" name="nbursts" value="1" {{ 'checked' if '1' in nbursts_filter }}> Yes</label>
-            <label class="check-pill"><input type="checkbox" name="nbursts" value="0" {{ 'checked' if '0' in nbursts_filter }}> No</label>
-          </div>
         </div>
       </div>
     </section>
@@ -252,7 +283,11 @@
     <div class="search-actions">
       <button class="btn primary" type="submit">Search sources</button>
       <a class="btn" href="{{ reset_url }}">Reset</a>
+      {% if session.get('ecsc_uid') %}
       <a class="btn" href="{{ url_for('download_catalog_csv') }}">Download full catalog (CSV)</a>
+      {% else %}
+      <a class="btn" href="{{ url_for('ecsc.login', next=url_for('download_catalog_csv')) }}">Sign in to download catalog (CSV)</a>
+      {% endif %}
     </div>
 
     <details class="advanced-panel" id="advanced-panel" {% if advanced %}open{% endif %}>
@@ -266,7 +301,7 @@
       <fieldset class="column-picker">
         <legend>Default and derived columns</legend>
         <div class="column-picker-grid">
-          {% for column in result_columns if column.key in ['name', 'BPT_CLASS', 'IR_AGN_wedge', 'IR_AGN_line', 'has_spectral_fit', 'has_NBURSTS_file', 'NBURSTS_file', 'spectral_fit_source'] %}
+          {% for column in result_columns if column.key in ['name', 'ra', 'dec', 'Rec_Z', 'CSC_b_lum'] %}
           <label class="column-option" data-quantity="{{ column.label|lower }}">
             <input type="checkbox" name="column" value="{{ column.key }}" {{ 'checked' if column.key in selected_columns }}>
             {{ column.label }}
@@ -292,7 +327,7 @@
                 <input type="number" step="any" name="{{ bound.upper_key }}" value="{{ bound.upper }}" placeholder="Max" aria-label="{{ bound.column }} maximum">
               </div>
               {% endfor %}
-              {% for column in section.columns if column not in numeric_columns and column not in ['name', 'BPT_CLASS', 'IR_AGN_wedge', 'IR_AGN_line', 'has_spectral_fit', 'has_NBURSTS_file', 'NBURSTS_file', 'spectral_fit_source'] %}
+              {% for column in section.columns if column not in numeric_columns and column not in ['name', 'ra', 'dec', 'Rec_Z', 'CSC_b_lum'] %}
               <label class="column-option" data-quantity="{{ column|lower }}">
                 <input type="checkbox" name="column" value="{{ column }}" {{ 'checked' if column in selected_columns }}>
                 {{ result_column_labels[column] }}
@@ -375,6 +410,50 @@
   const searchFrame = {{ 'true' if embedded else 'false' }};
   const sourceSearchForm = document.getElementById('source-search-form');
   const mapResultIds = {{ map_result_ids|tojson }};
+  const sourceTypeSelect = document.getElementById('source-type');
+  const agnIdentification = document.getElementById('agn-identification');
+  const spectralFitToggle = document.querySelector('[name="has_spectral_fit"]');
+  const spectrumToggle = document.querySelector('[name="has_spectrum"]');
+  if (spectralFitToggle && spectrumToggle) {
+    spectralFitToggle.addEventListener('change', () => {
+      if (spectralFitToggle.checked) spectrumToggle.checked = true;
+    });
+    spectrumToggle.addEventListener('change', () => {
+      if (!spectrumToggle.checked) spectralFitToggle.checked = false;
+    });
+  }
+  if (sourceTypeSelect && agnIdentification) {
+    sourceTypeSelect.addEventListener('change', () => {
+      const showAgnMethods = sourceTypeSelect.value === 'agn';
+      agnIdentification.hidden = !showAgnMethods;
+      agnIdentification.disabled = !showAgnMethods;
+    });
+  }
+  const detectedBandSelect = document.getElementById('detected-band');
+  const detectedCatalogSelect = document.getElementById('detected-catalog');
+  if (detectedBandSelect && detectedCatalogSelect) {
+    const catalogOptions = Array.from(detectedCatalogSelect.options)
+      .filter(option => option.dataset.band)
+      .map(option => ({
+        value: option.value,
+        label: option.textContent,
+        band: option.dataset.band
+      }));
+    const updateDetectedCatalogs = resetInvalid => {
+      const band = detectedBandSelect.value;
+      const currentValue = detectedCatalogSelect.value;
+      const matchingOptions = catalogOptions.filter(option => !band || option.band === band);
+      const preservesSelection = !resetInvalid &&
+        matchingOptions.some(option => option.value === currentValue);
+      detectedCatalogSelect.replaceChildren(
+        new Option(band ? `Any ${band} catalog` : 'Any catalog', ''),
+        ...matchingOptions.map(option => new Option(option.label, option.value))
+      );
+      if (preservesSelection) detectedCatalogSelect.value = currentValue;
+    };
+    updateDetectedCatalogs(false);
+    detectedBandSelect.addEventListener('change', () => updateDetectedCatalogs(true));
+  }
   if (searchFrame) {
     window.addEventListener('message', event => {
       if (event.origin !== location.origin || event.source !== window.parent) return;

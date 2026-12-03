@@ -1,0 +1,19 @@
+{% extends "index.html" %}
+{% block title %}My account | enhanced CSC{% endblock %}
+{% block head %}{% include "ecsc/_head.html" %}{% endblock %}
+{% block content %}
+<main class="ecsc">
+  {% include "ecsc/_bar.html" %}
+  <div class="card narrow">
+    <h1>My account</h1>
+    <p class="muted">Update your email address and institution. Confirm your current password to save changes.</p>
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label>Email <input type="email" name="email" value="{{ user['email'] }}" required maxlength="254" autocomplete="email"></label>
+      <label>Institution <input name="institution" value="{{ user['institution'] or '' }}" required maxlength="200" autocomplete="organization"></label>
+      <label>Current password <input type="password" name="current_password" required autocomplete="current-password"></label>
+      <button class="btn primary">Save account details</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

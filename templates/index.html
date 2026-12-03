@@ -3,6 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  window.MathJax = {
+    tex: {
+      inlineMath: [['$', '$'], ['\\(', '\\)']],
+      displayMath: [['$$', '$$'], ['\\[', '\\]']],
+      processEscapes: true
+    },
+    options: {
+      skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+    }
+  };
+</script>
+<script async id="MathJax-script" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
 <title>{% block title %}enhanced CSC {% endblock %}</title>
 <style>
   :root { --bg: #ffffff; --ink: #30243d; --muted: #70647d; --line: #e7e0ef; --accent: #7046a8;
@@ -19,9 +32,18 @@
   header h1 a { color: inherit; text-decoration: none; }
   .brand { display: contents; }
   header nav.top { margin-left: auto; }
+  header h1 { order: 0; }
   #menu-btn { order: 3; }
   header nav.top { display: flex; gap: 16px; }
   header nav.top a[aria-current="page"] { color: var(--ink); text-decoration: none; }
+  header a.header-signout { order: 2; padding: 6px 12px; border: 1px solid var(--accent);
+                            border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600;
+                            text-decoration: none; }
+  header a.header-signout:hover { background: #5b368e; }
+  header a.header-account { order: 1; margin-left: auto; padding: 6px 12px; border: 1px solid var(--accent);
+                            border-radius: 6px; background: #fff; color: var(--accent); font-weight: 600;
+                            text-decoration: none; }
+  header a.header-account:hover { background: var(--panel); }
   a { color: var(--accent); }
   a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button, input, select, textarea { color: var(--ink); background: #fff; border: 1px solid #d8cde5; border-radius: 6px; }
@@ -94,7 +116,7 @@
     {'title': 'Using the Catalog', 'href': '/data_access/overview'}, 
     {'title': 'Catalog Organization', 'href':'/data_access/organization'}, 
     {'title': 'Main Catalog Downloads (sign in)', 'href': '/data_access/download'},
-    {'title': 'Search Sources (sign in)', 'href': '/sources'}
+    {'title': 'Search Sources', 'href': '/sources'}
   ]},
   {'title': 'Behind the Scenes', 'children': [
     {'title': 'Processing', 'href': '/behind_the_scenes/processing'},
@@ -116,6 +138,10 @@
     </button>
     <h1><a href="/"><img class="logo" src="{{ url_for('static', filename='logo.png') }}" alt="enhanced CSC"></a></h1>
   </div>
+  {% if session.get('ecsc_uid') %}
+  <a class="header-account" href="{{ url_for('ecsc.profile') }}">My account</a>
+  <a class="header-signout" href="{{ url_for('ecsc.sign_out') }}">Sign out</a>
+  {% endif %}
 </header>
 
 <div id="scrim"></div>

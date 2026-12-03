@@ -2,6 +2,13 @@ const section = document.getElementById('spectrum-section');
 const status = document.getElementById('spectrum-status');
 const plot = document.getElementById('spectrum-plot');
 const sourceId = section?.dataset.sourceId;
+const componentColors = {
+  0: '#00876c',
+  1: '#2878b5',
+  2: '#e3a018',
+  3: '#d1495b'
+};
+const fallbackComponentColors = ['#00876c', '#2878b5', '#e3a018', '#d1495b'];
 
 if (section && sourceId) {
   loadSpectrum(sourceId).catch(error => {
@@ -20,13 +27,14 @@ async function loadSpectrum(sourceId) {
   }
 
   const series = [
-    { label: 'Observed flux', values: data.flux, color: '#49345f' },
+    { label: 'Observed flux', values: data.flux, color: '#364152' },
     { label: 'Total fit', values: data.model, color: '#7046a8' },
-    { label: 'Additive continuum', values: data.additive_continuum, color: '#b18bd8' },
+    { label: 'Additive continuum', values: data.additive_continuum, color: '#b65f20' },
     ...(data.components || []).map((component, index) => ({
       label: component.label || 'LOSVD ' + component.id,
       values: component.values,
-      color: ['#5b2a9d', '#8a63bd', '#b18bd8', '#7046a8', '#c9b6f0'][index % 5]
+      color: componentColors[component.id] ||
+        fallbackComponentColors[index % fallbackComponentColors.length]
     }))
   ].filter(item => Array.isArray(item.values));
   if (!series.length || !Array.isArray(data.wave) || !data.wave.length) {

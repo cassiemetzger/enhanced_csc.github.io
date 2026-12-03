@@ -20,11 +20,12 @@ from flask import (
 )
 import gdown
 from catalog_column_metadata import unit_for_column
+from ecsc import init_ecsc
+from ecsc.views import must_change_password
 
 app = Flask(__name__)
 
 # ECSC account portal (see ecsc/ and INTEGRATION.md).
-from ecsc import init_ecsc
 init_ecsc(app)
 
 
@@ -101,10 +102,11 @@ EXTRA_COLUMNS = []
 
 # How each flag is labelled and coloured (keep in step with skyviewer.html)
 FLAG_INFO = {
-    "IR_AGN_wedge": ("IR AGN (Mateos+2012)", "#ff9f1c"),
-    "IR_AGN_line": ("IR AGN (Assef+2013)", "#2ec4b6"),
-    "Xray_AGN": ("X-ray AGN", "#ff4d6d"),
+    "IR_AGN_wedge": ("IR AGN (Mateos+2012)", "#d94848"),
+    "IR_AGN_line": ("IR AGN (Assef+2013)", "#d94848"),
+    "Xray_AGN": ("X-ray AGN", "#2878d0"),
 }
+OPTICAL_AGN_FLAG = ("Optical AGN (Baldwin+1981)", "#27965a")
 
 def ensure_data():
     """Make the catalog files available locally before serving requests."""
@@ -234,6 +236,149 @@ def to_bool(value):
     return math.isfinite(f) and f != 0
 
 
+CATALOG_MATCH_COLUMNS = {
+    "sdss": (
+        "SDSS_SPECOBJID", "SDSS_BESTOBJID", "SDSS_FLUXOBJID",
+        "SDSS_ID", "SDSS_CSC_match_name",
+    ),
+    "desi": ("DESI_ID",),
+    "panstarrs": ("PS_objID",),
+    "legacy": ("LEG_ls_id_dr11",),
+    "wise": ("WISE_source_id",),
+    "agndb": ("AGNDB_AGN-DB_ID",),
+}
+
+DETECTED_CATALOGS = {
+    "optical": (
+        ("sdss", "SDSS"),
+        ("desi", "DESI"),
+        ("panstarrs", "Pan-STARRS"),
+        ("legacy", "Legacy Survey"),
+    ),
+    "ir": (("wise", "WISE"),),
+    "multiwavelength": (("agndb", "AGN-DB"),),
+}
+OPTICAL_PHOTOMETRY_CATALOGS = DETECTED_CATALOGS["optical"]
+INFRARED_PHOTOMETRY_CATALOGS = (
+    ("wise", "WISE"),
+    ("legacy", "Legacy Survey (IR bands)"),
+)
+
+
+def _has_catalog_value(value):
+    if value is np.ma.masked or value is None:
+        return False
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    if isinstance(value, str):
+        value = value.strip()
+        if not value or value.lower() in {"nan", "none", "null", "--", "-99"}:
+            return False
+        try:
+            numeric = float(value)
+        except ValueError:
+            return True
+        return math.isfinite(numeric) and numeric not in {0, -99}
+    if isinstance(value, (np.floating, float, np.integer, int)):
+        numeric = float(value)
+        return math.isfinite(numeric) and numeric not in {0, -99}
+    return bool(value)
+
+
+def catalog_match_flags(row, lookup):
+    flags = {}
+    for catalog, candidate_names in CATALOG_MATCH_COLUMNS.items():
+        columns = [lookup[name.lower()] for name in candidate_names if name.lower() in lookup]
+        flags[catalog] = any(_has_catalog_value(row[column]) for column in columns)
+    redshift_column = lookup.get("rec_z")
+    redshift = row[redshift_column] if redshift_column else None
+    if redshift is np.ma.masked or redshift is None:
+        flags["spectroscopic_redshift"] = False
+    else:
+        try:
+            numeric_redshift = float(redshift)
+        except (TypeError, ValueError):
+            flags["spectroscopic_redshift"] = False
+        else:
+            flags["spectroscopic_redshift"] = math.isfinite(numeric_redshift) and numeric_redshift != -99
+    return flags
+
+
+@lru_cache(maxsize=2)
+def _read_spectral_fit_availability(path_string, modified_ns):
+    names = set()
+    fitted_names = set()
+    source_rows = {}
+    with fits.open(Path(path_string), memmap=True) as hdul:
+        table_hdu_index = next(
+            (index for index, hdu in enumerate(hdul)
+             if getattr(hdu, "data", None) is not None and
+             getattr(hdu, "columns", None) is not None),
+            None,
+        )
+        if table_hdu_index is None:
+            raise ValueError(f"{SPECTRAL_FITS_FILE} has no source table.")
+        table_hdu = hdul[table_hdu_index]
+        lookup = {name.lower(): name for name in table_hdu.columns.names}
+        source_column = lookup.get("csc_id")
+        if source_column is None:
+            raise ValueError(f"{SPECTRAL_FITS_FILE} must include a CSC_ID column.")
+        nbursts_column = lookup.get("nbursts_file")
+        if nbursts_column is None:
+            raise ValueError(f"{SPECTRAL_FITS_FILE} must include a NBURSTS_file column.")
+        for row_index, row in enumerate(table_hdu.data):
+            name = clean_name(row[source_column]).lower()
+            if not name:
+                continue
+            if name in source_rows:
+                raise ValueError(
+                    f"{SPECTRAL_FITS_FILE} contains duplicate CSC_ID values."
+                )
+            source_rows[name] = row_index
+            names.add(name)
+            if _has_catalog_value(row[nbursts_column]):
+                fitted_names.add(name)
+    return (
+        frozenset(names),
+        frozenset(fitted_names),
+        source_rows,
+        table_hdu_index,
+    )
+
+
+def get_spectral_fit_availability():
+    if not SPECTRAL_FITS_FILE.is_file():
+        return frozenset(), frozenset()
+    return _read_spectral_fit_availability(
+        str(SPECTRAL_FITS_FILE),
+        SPECTRAL_FITS_FILE.stat().st_mtime_ns,
+    )[:2]
+
+
+def get_spectral_information(source_name):
+    """Return one source's row from eCSC_spectral_information.fits, if present."""
+    if not SPECTRAL_FITS_FILE.is_file():
+        return None
+    catalog = _read_spectral_fit_availability(
+        str(SPECTRAL_FITS_FILE),
+        SPECTRAL_FITS_FILE.stat().st_mtime_ns,
+    )
+    row_index = catalog[2].get(source_name.strip().lower())
+    if row_index is None:
+        return None
+    with fits.open(SPECTRAL_FITS_FILE, memmap=True) as hdul:
+        table_hdu = hdul[catalog[3]]
+        row = table_hdu.data[row_index]
+        return {
+            column: jsonable(row[column])
+            for column in table_hdu.columns.names
+        }
+
+
+def get_spectral_fit_names():
+    return get_spectral_fit_availability()[0]
+
+
 def read_data():
     signed_in = "ecsc_uid" in session
     fit_sources = get_fit_sources() if signed_in else {}
@@ -260,6 +405,12 @@ def read_data():
                 logging.warning("Extra column '%s' not found in %s", name, DATA_FILE.name)
             else:
                 extra_cols.append((name, col))
+        match_lookup = {
+            key: value for key, value in lookup.items()
+            if key in {name.lower() for names in CATALOG_MATCH_COLUMNS.values() for name in names}
+            or key == "rec_z"
+        }
+        spectral_fit_names = get_spectral_fit_names() if signed_in else frozenset()
 
         for source_id, (ra_value, dec_value) in enumerate(zip(data[ra_col], data[dec_col])):
             ra, dec = float(ra_value), float(dec_value)
@@ -270,7 +421,9 @@ def read_data():
                 record["name"] = clean_name(data[name_col][source_id])
                 fit = fit_sources.get(record["name"], (False, None, None, False, None))
                 record["has_fit"], record["spectral_fit_source"] = fit[:2]
+                record["has_spectral_fit_catalog"] = record["name"].lower() in spectral_fit_names
                 record["bpt_class"] = fit[2]
+                record["catalog_matches"] = catalog_match_flags(data[source_id], match_lookup)
                 for label, col in extra_cols:
                     record[label] = jsonable(data[col][source_id])
                 for flag, col in flag_cols.items():
@@ -340,6 +493,13 @@ def read_master_source_data():
     lookup = {name.lower(): name for name in table.colnames}
     flag_cols = {flag: lookup.get(flag.lower()) for flag in FLAGS}
     fit_sources = get_fit_sources()
+    spectral_fit_names = get_spectral_fit_names()
+    match_column_names = {
+        name.lower()
+        for names in CATALOG_MATCH_COLUMNS.values()
+        for name in names
+    } | {"rec_z"}
+    match_lookup = {key: value for key, value in lookup.items() if key in match_column_names}
     records = []
     for master_id, name, ra, dec in master_sources:
         source_id = index.get(name.lower())
@@ -350,6 +510,7 @@ def read_master_source_data():
             "name": name,
             "source_id": source_id,
             "has_fit": False,
+            "has_spectral_fit_catalog": name.lower() in spectral_fit_names,
             "spectral_fit_source": None,
             "bpt_class": None,
         }
@@ -367,6 +528,14 @@ def read_master_source_data():
             table_column = lookup.get(column.lower())
             if table_column is not None and source_id is not None:
                 record[column] = jsonable(table[table_column][source_id])
+        record["catalog_matches"] = (
+            catalog_match_flags(table[source_id], match_lookup)
+            if source_id is not None
+            else {
+                **{catalog: False for catalog in CATALOG_MATCH_COLUMNS},
+                "spectroscopic_redshift": False,
+            }
+        )
         records.append(record)
     return records
 
@@ -378,21 +547,7 @@ def read_homepage_source_data():
         )
     prepared = read_data()
     master = read_master_source_data()
-    fit_sources = get_fit_sources()
-    table, index = get_table()
-    prepared_ids = {record["id"] for record in prepared}
-    fit_source_ids = sorted({
-        index[name.lower()]
-        for name, fit in fit_sources.items()
-        if fit[1] == "CSC_AGN_nov16"
-        and name.lower() in index
-        and index[name.lower()] in prepared_ids
-    })
-    return {
-        "master": master,
-        "prepared": prepared,
-        "spectral_ids": fit_source_ids,
-    }
+    return {"master": master, "prepared": prepared}
 
 
 def login_required(view):
@@ -400,6 +555,8 @@ def login_required(view):
     def wrapped(*args, **kwargs):
         if "ecsc_uid" not in session:
             return redirect(url_for("ecsc.login", next=request.full_path))
+        if must_change_password(session["ecsc_uid"]):
+            return redirect(url_for("ecsc.change_password"))
         return view(*args, **kwargs)
     return wrapped
 
@@ -413,6 +570,7 @@ _cache = {
 }
 _fit_cache = {"mtime": None, "sources": None, "missing_logged": False}
 _search_fit_cache = {"mtime": None, "bpt": None, "nbursts": None, "classes": None}
+_catalog_match_cache = {"mtime": None, "matches": {}}
 _api_data_cache = {"key": None, "body": None}
 
 
@@ -473,40 +631,48 @@ def _spectrum_array(values):
     ]
 
 
-def _fit_component_labels(source_name):
-    connection = _spectral_connection()
-    try:
-        row = connection.execute(
-            "SELECT data_json FROM spectral_fits WHERE source_name=?",
-            (source_name,),
-        ).fetchone()
-    finally:
-        connection.close()
-    if row is None:
-        return {}
-    fit_data = json.loads(row[0])
+def _fit_has_component(fit_data, flag, width, suffix):
+    normalized = {field.lower(): value for field, value in fit_data.items()}
+    flag = flag.lower()
+    width = width.lower()
+    suffix = suffix.lower()
 
-    def has_width(field):
+    def has_width():
         try:
-            width = float(fit_data[field])
+            component_width = float(normalized[width])
         except (KeyError, TypeError, ValueError):
             return False
-        return math.isfinite(width) and width > 0
+        return math.isfinite(component_width) and component_width > 0
 
-    def has_component(flag, width, suffix):
-        return (
-            to_bool(fit_data.get(flag))
-            or has_width(width)
-            or any(
-                field.endswith(suffix)
-                and not field.startswith(("E_", "FWHM_"))
-                and value is not None
-                for field, value in fit_data.items()
-            )
+    return (
+        to_bool(normalized.get(flag))
+        or has_width()
+        or any(
+            field.lower().endswith(suffix)
+            and not field.upper().startswith(("E_", "FWHM_"))
+            and value is not None
+            for field, value in fit_data.items()
         )
+    )
 
-    has_outflow = has_component("OUTFLOW", "FWHM_OUT", "_OUT")
-    has_broad = has_component("BROAD", "FWHM_BL", "_BL")
+
+def _fit_component_labels(source_name):
+    fit_data = get_spectral_information(source_name)
+    if fit_data is None:
+        connection = _spectral_connection()
+        try:
+            row = connection.execute(
+                "SELECT data_json FROM spectral_fits WHERE source_name=?",
+                (source_name,),
+            ).fetchone()
+        finally:
+            connection.close()
+        if row is None:
+            return {}
+        fit_data = json.loads(row[0])
+
+    has_outflow = _fit_has_component(fit_data, "OUTFLOW", "FWHM_OUT", "_OUT")
+    has_broad = _fit_has_component(fit_data, "BROAD", "FWHM_BL", "_BL")
     labels = {0: "Stellar continuum", 1: "NL"}
     if has_outflow:
         labels[2] = "Outflow"
@@ -732,8 +898,87 @@ def display_value(column, value):
     return str(value).strip()
 
 
+def source_photometry_sections(row, catalogs, matches, band):
+    sections = []
+    for key, label in catalogs:
+        columns = []
+        for column in row.colnames:
+            name = column.lower()
+            if key == "sdss":
+                include = (
+                    name.startswith("sdss_")
+                    and "ivar" not in name
+                    and any(token in name for token in ("spectroflux", "calibflux", "mag"))
+                )
+            elif key == "desi":
+                include = name.startswith("desi_") and any(
+                    token in name for token in ("_flux_", "_mag_")
+                ) and "ivar" not in name
+            elif key == "panstarrs":
+                include = name.startswith("ps_") and "mag" in name
+            elif key == "legacy":
+                flux_bands = {"g", "r", "i", "z"} if band == "optical" else {
+                    "w1", "w2", "w3", "w4",
+                }
+                include = (
+                    name.startswith("leg_dered_flux_")
+                    and name.rsplit("_", 1)[-1] in flux_bands
+                )
+            elif key == "wise":
+                include = name.startswith("wise_") and any(
+                    token in name
+                    for token in ("mpro", "msigmpro", "w1_w2", "_m_2mass", "_msig_2mass")
+                )
+            else:
+                include = False
+            if not include:
+                continue
+            value = display_value(column, row[column])
+            if value in {"", "\u2014"}:
+                continue
+            unit = unit_for_column(column, None, True)
+            if unit in {"--", "Not specified (review)"}:
+                unit = ""
+            columns.append({
+                "name": column,
+                "value": value,
+                "unit": unit,
+            })
+        sections.append({
+            "name": label,
+            "detected": matches.get(key, False),
+            "columns": columns,
+        })
+    return sections
+
+
+def get_catalog_match_values(table, catalog):
+    """Return a cached per-source match array for one supported catalog."""
+    mtime = _cache["mtime"]
+    if _catalog_match_cache["mtime"] != mtime:
+        _catalog_match_cache.update(mtime=mtime, matches={})
+    if catalog not in _catalog_match_cache["matches"]:
+        lookup = {column.lower(): column for column in table.colnames}
+        columns = [
+            lookup[name.lower()]
+            for name in CATALOG_MATCH_COLUMNS[catalog]
+            if name.lower() in lookup
+        ]
+        _catalog_match_cache["matches"][catalog] = np.fromiter(
+            (
+                any(_has_catalog_value(row[column]) for column in columns)
+                for row in table
+            ),
+            dtype=bool,
+            count=len(table),
+        )
+    return _catalog_match_cache["matches"][catalog]
+
+
 def longform_field_groups(advanced_bounds, catalog_columns):
-    group_names = ("Chandra", "WISE", "AGNDB", "SDSS", "DESI", "PanSTARRS")
+    group_names = (
+        "Chandra", "WISE", "AGNDB", "SDSS", "DESI", "Legacy Survey", "PanSTARRS"
+    )
     subgroup_names = {
         "Chandra": (
             "Positional information", "Photometric information",
@@ -745,12 +990,14 @@ def longform_field_groups(advanced_bounds, catalog_columns):
         "SDSS": (
             "Positional information", "Photometric information",
             "Spectroscopic information", "Other SDSS information",
-            "LEGACY positional information", "LEGACY photometry",
-            "LEGACY other information",
         ),
         "DESI": (
             "Positional information", "Photometric information",
             "Spectroscopic information", "Other DESI information",
+        ),
+        "Legacy Survey": (
+            "Positional information", "Photometric information",
+            "Other Legacy Survey information",
         ),
         "PanSTARRS": ("Positional information", "Photometric information"),
     }
@@ -774,7 +1021,7 @@ def longform_field_groups(advanced_bounds, catalog_columns):
         if upper.startswith("DESI_"):
             return "DESI", upper.removeprefix("DESI_"), False
         if upper.startswith("LEG_"):
-            return "SDSS", upper.removeprefix("LEG_"), True
+            return "Legacy Survey", upper.removeprefix("LEG_"), True
         if upper.startswith("PS_"):
             return "PanSTARRS", upper.removeprefix("PS_"), False
         return "Chandra", upper, False
@@ -782,13 +1029,13 @@ def longform_field_groups(advanced_bounds, catalog_columns):
     def subgroup(group, field, legacy):
         if legacy:
             if field.startswith(("RA", "DEC", "GLON", "GLAT")):
-                return "LEGACY positional information"
+                return "Positional information"
             if field.startswith((
                 "GAIA_PHOT_", "DERED_FLUX_", "DERED_MAG_", "SNR_",
                 "G_R", "R_I", "R_Z", "I_Z", "EBV",
             )):
-                return "LEGACY photometry"
-            return "LEGACY other information"
+                return "Photometric information"
+            return "Other Legacy Survey information"
 
         if group == "Chandra":
             if field.startswith(("VAR_", "KS_", "KP_")) or field == "VAR_FLAG":
@@ -868,16 +1115,15 @@ def longform_field_groups(advanced_bounds, catalog_columns):
 
 
 DEFAULT_RESULT_COLUMNS = (
-    "name", "ra", "dec", "CSC_b_lum", "Rec_Z", "BPT_CLASS",
-    "IR_AGN_wedge", "IR_AGN_line", "has_spectral_fit",
+    "name", "ra", "dec", "Rec_Z", "CSC_b_lum",
 )
 
 RESULT_COLUMN_LABELS = {
     "name": "Name",
-    "ra": "Chandra RA",
-    "dec": "Chandra DEC",
-    "CSC_b_lum": "L_X",
-    "Rec_Z": "Redshift",
+    "ra": "RA",
+    "dec": "DEC",
+    "CSC_b_lum": "$L_X$",
+    "Rec_Z": "z",
     "BPT_CLASS": "BPT class",
     "IR_AGN_wedge": "IR AGN wedge",
     "IR_AGN_line": "IR AGN line",
@@ -904,23 +1150,176 @@ def render_source_row(table, row, source_id):
     ra, dec = float(row[lookup["ra"]]), float(row[lookup["dec"]])
     ra_hms, dec_dms = sexagesimal(ra, dec)
 
+    source_name = clean_name(row[lookup["name"]])
+    spectral_record = get_spectral_information(source_name)
+    spectral_info = dict(spectral_record or {})
+    supplementary_fit_columns = get_fit_data(source_name) or []
+    spectral_lookup = {column.lower(): column for column in spectral_info}
+    for column, value in supplementary_fit_columns:
+        existing = spectral_lookup.get(column.lower())
+        if existing is None or spectral_info[existing] in (None, ""):
+            spectral_info[column] = value
+            spectral_lookup[column.lower()] = column
+    spectral_values = {
+        column.lower(): value for column, value in spectral_info.items()
+    }
+
     flags = []
     for key, (label, color) in FLAG_INFO.items():
         col = lookup.get(key.lower())
         flags.append({"label": label, "color": color, "set": bool(col and to_bool(row[col]))})
 
-    source_name = clean_name(row[lookup["name"]])
-    fit_columns = get_fit_data(source_name)
-    columns = [("Has spectral fit", "Yes" if fit_columns else "No")]
-    columns.extend((c, display_value(c, row[c])) for c in table.colnames)
-    if fit_columns:
-        columns.extend(fit_columns)
+    bpt_class = spectral_values.get("bpt_class")
+    if bpt_class not in (None, "", "\u2014"):
+        label, color = OPTICAL_AGN_FLAG
+        flags.append({
+            "label": label,
+            "color": color,
+            "set": str(bpt_class).strip().upper() == "AGN",
+        })
+
+    classification_labels = {
+        "AGN": "AGN",
+        "STARFORMING": "Star-forming",
+        "STAR-FORMING": "Star-forming",
+        "COMPOSITE": "Composite",
+        "LINER": "LINER",
+    }
+    bpt_label = classification_labels.get(
+        str(bpt_class).strip().upper(), str(bpt_class).strip()
+    ) if bpt_class not in (None, "", "\u2014") else None
+    has_agn_flag = any(
+        to_bool(row[lookup[key]])
+        for key in ("xray_agn", "ir_agn_wedge", "ir_agn_line")
+        if key in lookup
+    )
+    classification = bpt_label or ("AGN candidate" if has_agn_flag else "Not classified")
+    general_info = [
+        ("Chandra RA (deg)", display_value("ra", row[lookup["ra"]])),
+        ("Chandra Dec (deg)", display_value("dec", row[lookup["dec"]])),
+        ("Galactic longitude (deg)", display_value("gal_l", row[lookup["gal_l"]])
+         if "gal_l" in lookup else "\u2014"),
+        ("Galactic latitude (deg)", display_value("gal_b", row[lookup["gal_b"]])
+         if "gal_b" in lookup else "\u2014"),
+        ("Redshift", display_value("Rec_Z", row[lookup["rec_z"]])
+         if "rec_z" in lookup else "\u2014"),
+        ("Redshift source", display_value("z_source", row[lookup["z_source"]])
+         if "z_source" in lookup else "\u2014"),
+        ("Source classification", classification),
+    ]
+
+    catalog_matches = catalog_match_flags(row, lookup)
+    optical_catalogs = source_photometry_sections(
+        row, OPTICAL_PHOTOMETRY_CATALOGS, catalog_matches, "optical"
+    )
+    infrared_catalogs = source_photometry_sections(
+        row, INFRARED_PHOTOMETRY_CATALOGS, catalog_matches, "infrared"
+    )
+    columns = [
+        (column, display_value(column, row[column]))
+        for column in table.colnames
+    ]
+    spectral_columns = [
+        (column, display_value(column, value))
+        for column, value in spectral_info.items()
+        if column.lower() != "bpt_class"
+    ]
+
+    outflow_present = _fit_has_component(
+        spectral_values, "OUTFLOW", "FWHM_OUT", "_OUT"
+    )
+    broad_present = _fit_has_component(
+        spectral_values, "BROAD", "FWHM_BL", "_BL"
+    )
+    narrow_present = _fit_has_component(
+        spectral_values, "NARROW", "FWHM_NL", "_NL"
+    )
+    spectrum_filename = spectral_values.get("nbursts_file")
+    if spectrum_filename in (None, "", "\u2014"):
+        spectrum_filename = None
+    spectrum_file_available = (
+        source_id is not None and
+        _nbursts_spectrum_path(spectrum_filename) is not None
+    )
+    if spectrum_file_available:
+        spectrum_message = ""
+    elif source_id is None:
+        spectrum_message = "No fitted spectrum is linked to this master-level source."
+    elif not SPECTRAL_FITS_FILE.is_file():
+        spectrum_message = "eCSC_spectral_information.fits is not available on this server."
+    elif spectral_record is None:
+        spectrum_message = "This source is not listed in eCSC_spectral_information.fits."
+    elif spectrum_filename is None:
+        spectrum_message = "No NBURSTS spectrum is listed for this source."
+    else:
+        spectrum_message = (
+            "The spectral catalog lists a spectrum file, but that file is not available "
+            "on this server."
+        )
+    spectrum_diagnostics = [
+        ("Narrow-line component", "Yes" if narrow_present else "No"),
+        ("Broad-line component", "Yes" if broad_present else "No"),
+        ("Outflow component", "Yes" if outflow_present else "No"),
+    ]
+    for key, label in (
+        ("FWHM_ST", "Stellar continuum"),
+        ("FWHM_NL", "Narrow line"),
+        ("FWHM_OUT", "Outflow"),
+        ("FWHM_BL", "Broad line"),
+    ):
+        value = spectral_values.get(key.lower())
+        if value not in (None, "", "\u2014"):
+            error = spectral_values.get(("E_" + key).lower())
+            shown_value = display_value(key, value)
+            if error not in (None, "", "\u2014"):
+                try:
+                    error = abs(float(error))
+                except (TypeError, ValueError):
+                    pass
+                shown_value += " \u00b1 " + display_value("E_" + key, error)
+            spectrum_diagnostics.append((f"{label} FWHM (km/s)", shown_value))
+
+    velocity_offset = next(
+        (
+            (column, value)
+            for column, value in spectral_values.items()
+            if any(term in column for term in (
+                "voff", "v_offset", "v_off", "velocity_offset", "velocity_out",
+            ))
+        ),
+        None,
+    )
+    if velocity_offset:
+        offset_column, offset_value = velocity_offset
+        spectrum_diagnostics.append((
+            "Outflow velocity offset",
+            display_value(offset_column, offset_value),
+        ))
+    elif outflow_present:
+        spectrum_diagnostics.append((
+            "Outflow velocity offset",
+            "Not provided in eCSC_spectral_information.fits",
+        ))
+    else:
+        spectrum_diagnostics.append((
+            "Outflow velocity offset",
+            "Not applicable (no outflow component)",
+        ))
+
     return render_template(
         "source.html",
         name=source_name,
         source_id=source_id,
         ra=ra, dec=dec, ra_hms=ra_hms, dec_dms=dec_dms,
-        flags=flags, columns=columns,
+        flags=flags,
+        general_info=general_info,
+        optical_catalogs=optical_catalogs,
+        infrared_catalogs=infrared_catalogs,
+        columns=columns,
+        spectral_columns=spectral_columns,
+        spectrum_diagnostics=spectrum_diagnostics,
+        spectrum_file_available=spectrum_file_available,
+        spectrum_message=spectrum_message,
     )
 
 
@@ -983,10 +1382,14 @@ def api_source_spectrum(source_id):
     if source_id < 0 or source_id >= len(table):
         abort(404)
     source_name = clean_name(table["name"][source_id])
-    fit = get_fit_sources().get(source_name)
-    if not fit or not fit[3] or not fit[4]:
+    spectral_info = get_spectral_information(source_name) or {}
+    spectrum_filename = spectral_info.get("NBURSTS_file")
+    if not _has_catalog_value(spectrum_filename):
+        fit = get_fit_sources().get(source_name)
+        spectrum_filename = fit[4] if fit and fit[3] else None
+    if not _has_catalog_value(spectrum_filename):
         return jsonify(error="No NBURSTS spectrum is available for this source."), 404
-    spectrum_path = _nbursts_spectrum_path(fit[4])
+    spectrum_path = _nbursts_spectrum_path(spectrum_filename)
     if spectrum_path is None:
         return jsonify(error="The NBURSTS spectrum file is not available on this server."), 404
     return jsonify(_load_nbursts_spectrum(
@@ -995,7 +1398,6 @@ def api_source_spectrum(source_id):
 
 
 @app.route("/sources")
-@login_required
 def source_search():
     table, _ = get_table()
     embedded = request.args.get("embedded") == "1"
@@ -1010,13 +1412,9 @@ def source_search():
     max_text = request.args.get("lum_max", "").strip()
     redshift_min_text = request.args.get("redshift_min", "").strip()
     redshift_max_text = request.args.get("redshift_max", "").strip()
-    ra_min_text = request.args.get("ra_min", "").strip()
-    ra_max_text = request.args.get("ra_max", "").strip()
-    dec_min_text = request.args.get("dec_min", "").strip()
-    dec_max_text = request.args.get("dec_max", "").strip()
-    center_ra_text = request.args.get("ra", "").strip() if embedded else ""
-    center_dec_text = request.args.get("dec", "").strip() if embedded else ""
-    radius_text = request.args.get("radius_arcsec", "").strip() if embedded else ""
+    center_ra_text = request.args.get("ra", "").strip()
+    center_dec_text = request.args.get("dec", "").strip()
+    radius_text = request.args.get("radius_arcsec", "").strip()
     advanced = request.args.get("advanced") == "1"
     columns_were_submitted = "columns_present" in request.args
     requested_columns = request.args.getlist("column")
@@ -1024,12 +1422,14 @@ def source_search():
     agn_method_filter = request.args.getlist("agn_method")
     type_filter = request.args.getlist("type1")
     nbursts_filter = request.args.getlist("nbursts")
+    has_spectral_fit = request.args.get("has_spectral_fit") == "1"
+    has_spectrum = request.args.get("has_spectrum") == "1" or has_spectral_fit
+    detected_band = request.args.get("detected_band", "").strip().lower()
+    detected_catalog = request.args.get("detected_catalog", "").strip().lower()
     error = None
     bound_texts = {
         "lum_min": min_text, "lum_max": max_text,
         "redshift_min": redshift_min_text, "redshift_max": redshift_max_text,
-        "ra_min": ra_min_text, "ra_max": ra_max_text,
-        "dec_min": dec_min_text, "dec_max": dec_max_text,
     }
     bound_values = {}
     for key, text in bound_texts.items():
@@ -1042,8 +1442,6 @@ def source_search():
     for lower, upper, label in (
         ("lum_min", "lum_max", "Luminosity"),
         ("redshift_min", "redshift_max", "Redshift"),
-        ("ra_min", "ra_max", "RA"),
-        ("dec_min", "dec_max", "Dec"),
     ):
         lower_value, upper_value = bound_values[lower], bound_values[upper]
         if not error and any(
@@ -1055,8 +1453,6 @@ def source_search():
             error = f"Minimum {label} must not exceed maximum {label}."
     lum_min, lum_max = bound_values["lum_min"], bound_values["lum_max"]
     redshift_min, redshift_max = bound_values["redshift_min"], bound_values["redshift_max"]
-    ra_min, ra_max = bound_values["ra_min"], bound_values["ra_max"]
-    dec_min, dec_max = bound_values["dec_min"], bound_values["dec_max"]
 
     center_ra = center_dec = radius_arcsec = None
     try:
@@ -1078,8 +1474,22 @@ def source_search():
         not math.isfinite(radius_arcsec) or radius_arcsec <= 0 or radius_arcsec > 180 * 3600
     ):
         error = "Search radius must be greater than 0 and no more than 648000 arcseconds."
+    catalog_options = {
+        band: {key for key, _label in catalogs}
+        for band, catalogs in DETECTED_CATALOGS.items()
+    }
+    if detected_band and detected_band not in catalog_options:
+        error = error or "Choose a valid wavelength for the detected-in filter."
+    elif detected_catalog and (
+        not detected_band
+        or detected_catalog not in catalog_options.get(detected_band, set())
+    ):
+        error = error or "Choose a catalog that belongs to the selected wavelength."
 
-    numeric_columns = _cache["numeric_columns"]
+    numeric_columns = [
+        column for column in _cache["numeric_columns"]
+        if column.lower() not in {"ra", "dec"}
+    ]
     result_column_order = list(DEFAULT_RESULT_COLUMNS) + [
         column for column in table.colnames if column not in DEFAULT_RESULT_COLUMNS
     ] + [
@@ -1132,6 +1542,23 @@ def source_search():
         error = error or "Select at least one result column to display."
 
     bpt_values, nbursts_values, bpt_classes = get_search_fit_data()
+    spectral_catalog_available = SPECTRAL_FITS_FILE.is_file()
+    if spectral_catalog_available:
+        spectral_source_names, fitted_source_names = get_spectral_fit_availability()
+    else:
+        spectral_source_names, fitted_source_names = frozenset(), frozenset()
+    if (has_spectral_fit or has_spectrum) and not spectral_catalog_available:
+        error = error or "Spectral availability filters are unavailable because the spectral information catalog is missing."
+    spectrum_values = np.fromiter(
+        (name.lower() in spectral_source_names for name in _cache["names"]),
+        dtype=bool,
+        count=len(table),
+    )
+    spectral_fit_values = np.fromiter(
+        (name.lower() in fitted_source_names for name in _cache["names"]),
+        dtype=bool,
+        count=len(table),
+    )
     category_filter = sorted(set(category_filter) & {"agn", "starforming", "composite", "liner"})
     agn_method_filter = sorted(set(agn_method_filter) & {"wedge", "line", "optical", "xray"})
     type_filter = sorted(set(type_filter) & {"1", "2"})
@@ -1160,14 +1587,6 @@ def source_search():
         source_ids = source_ids[np.isfinite(redshifts[source_ids]) & (redshifts[source_ids] >= redshift_min)]
     if not error and redshift_max is not None:
         source_ids = source_ids[np.isfinite(redshifts[source_ids]) & (redshifts[source_ids] <= redshift_max)]
-    if not error and ra_min is not None:
-        source_ids = source_ids[np.isfinite(ra_values[source_ids]) & (ra_values[source_ids] >= ra_min)]
-    if not error and ra_max is not None:
-        source_ids = source_ids[np.isfinite(ra_values[source_ids]) & (ra_values[source_ids] <= ra_max)]
-    if not error and dec_min is not None:
-        source_ids = source_ids[np.isfinite(dec_values[source_ids]) & (dec_values[source_ids] >= dec_min)]
-    if not error and dec_max is not None:
-        source_ids = source_ids[np.isfinite(dec_values[source_ids]) & (dec_values[source_ids] <= dec_max)]
     if not error and center_ra is not None and center_dec is not None:
         radius_degrees = (radius_arcsec if radius_arcsec is not None else 60) / 3600
         ra_radians = np.deg2rad(ra_values[source_ids])
@@ -1223,10 +1642,26 @@ def source_search():
         source_ids = source_ids[is_type1 if type_filter[0] == "1" else ~is_type1]
     if len(nbursts_filter) == 1:
         source_ids = source_ids[nbursts_values[source_ids] == (nbursts_filter[0] == "1")]
+    if has_spectral_fit:
+        source_ids = source_ids[spectral_fit_values[source_ids]]
+    if has_spectrum:
+        source_ids = source_ids[spectrum_values[source_ids]]
+    if detected_band in catalog_options and (
+        not detected_catalog or detected_catalog in catalog_options[detected_band]
+    ):
+        selected_catalogs = (
+            [detected_catalog] if detected_catalog
+            else sorted(catalog_options[detected_band])
+        )
+        detected_matches = np.zeros(len(table), dtype=bool)
+        for catalog in selected_catalogs:
+            detected_matches |= get_catalog_match_values(table, catalog)
+        source_ids = source_ids[detected_matches[source_ids]]
 
     has_search_criteria = bool(
         query or any(bound_texts.values()) or category_filter or agn_method_filter
-        or type_filter or nbursts_filter or center_ra is not None
+        or type_filter or nbursts_filter or has_spectral_fit or has_spectrum
+        or detected_band or center_ra is not None
         or any(bound["lower"] or bound["upper"] for bound in advanced_bounds)
     )
     map_result_ids = (
@@ -1327,7 +1762,7 @@ def source_search():
                 elif column == "IR_AGN_line":
                     value = "Yes" if line_values[source_id] else "No"
                 elif column == "has_spectral_fit":
-                    value = "Yes" if fit[0] else "No"
+                    value = "Yes" if spectral_fit_values[source_id] else "No"
                 elif column == "has_NBURSTS_file":
                     value = "Yes" if nbursts_values[source_id] else "No"
                 elif column == "NBURSTS_file":
@@ -1346,13 +1781,15 @@ def source_search():
     query_args = {
         "q": query, "lum_min": min_text, "lum_max": max_text,
         "redshift_min": redshift_min_text, "redshift_max": redshift_max_text, "sort": sort,
-        "ra_min": ra_min_text, "ra_max": ra_max_text, "dec_min": dec_min_text,
-        "dec_max": dec_max_text, "advanced": "1" if advanced else "",
+        "advanced": "1" if advanced else "",
         "ra": center_ra_text, "dec": center_dec_text, "radius_arcsec": radius_text,
         "embedded": "1" if embedded else "",
         "highlight_id": highlight_id if highlight_id is not None else "",
         "dir": "desc" if descending else "asc", "category": category_filter,
         "agn_method": agn_method_filter, "type1": type_filter, "nbursts": nbursts_filter,
+        "has_spectral_fit": "1" if has_spectral_fit else "",
+        "has_spectrum": "1" if has_spectrum else "",
+        "detected_band": detected_band, "detected_catalog": detected_catalog,
         "columns_present": "1", "column": selected_columns,
     }
     for bound in advanced_bounds:
@@ -1368,8 +1805,11 @@ def source_search():
         query_args=query_args, descending=descending, category_filter=category_filter,
         agn_method_filter=agn_method_filter, type_filter=type_filter,
         nbursts_filter=nbursts_filter,
-        ra_min=ra_min_text, ra_max=ra_max_text, dec_min=dec_min_text, dec_max=dec_max_text,
         center_ra=center_ra_text, center_dec=center_dec_text, radius_arcsec=radius_text,
+        has_spectral_fit=has_spectral_fit, has_spectrum=has_spectrum,
+        detected_band=detected_band, detected_catalog=detected_catalog,
+        detected_catalogs=DETECTED_CATALOGS,
+        spectral_catalog_available=spectral_catalog_available,
         advanced=advanced, advanced_bounds=advanced_bounds,
         longform_groups=longform_field_groups(advanced_bounds, table.colnames),
         selected_columns=selected_columns,
@@ -1400,7 +1840,7 @@ def about():
         sections=[
             {
                 "title": "Explore the catalog",
-                "text": "Browse source positions on the sky, then sign in to search catalog properties, view source details, and download data.",
+                "text": "Search the catalog by source properties without signing in. Sign in to view full source details and download data.",
                 "href": url_for("source_search"),
                 "link_text": "Search sources",
             },
@@ -1422,6 +1862,7 @@ def skyviewer():
     return render_template(
         "skyviewer.html",
         signed_in="ecsc_uid" in session,
+        spectral_fit_catalog_available=SPECTRAL_FITS_FILE.is_file(),
         master_catalog=catalog in {"master", "homepage"},
         homepage_catalog=catalog == "homepage",
         advanced_url=url_for("source_search"),
@@ -1674,6 +2115,11 @@ def api_data():
             if (signed_in or dataset == "homepage") and SPECTRAL_DB.exists()
             else None
         ),
+        (
+            SPECTRAL_FITS_FILE.stat().st_mtime_ns
+            if signed_in and SPECTRAL_FITS_FILE.is_file()
+            else None
+        ),
         signed_in,
     )
     if _api_data_cache["key"] != key:
@@ -1701,4 +2147,4 @@ def api_data():
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5002)
+    app.run(debug=True, port=5001)

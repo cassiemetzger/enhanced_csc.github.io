@@ -1,9 +1,13 @@
 """Routes for the ECSC account portal (everything lives under /ecsc)."""
+import logging
 import re
 import secrets
+import smtplib
 import sqlite3
+import ssl
 import time
 from datetime import datetime
+from email.message import EmailMessage
 from functools import wraps
 
 import click
@@ -24,8 +28,13 @@ REG_MODE = common.setting(
 _USERS_SQL = """
     CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL,
         name TEXT, institution TEXT, pw_hash TEXT NOT NULL, created REAL,
-        approved INTEGER NOT NULL DEFAULT 1, is_admin INTEGER NOT NULL DEFAULT 0);
+        approved INTEGER NOT NULL DEFAULT 1, is_admin INTEGER NOT NULL DEFAULT 0,
+        reset_pw_hash TEXT, reset_expires REAL,
+        must_change_password INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS attempts (key TEXT, ts REAL);"""
+_PASSWORD_RESET_TTL = 30 * 60
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------- db handles
@@ -42,6 +51,14 @@ def users_db():
             g.ecsc_udb.execute("ALTER TABLE users ADD COLUMN approved INTEGER NOT NULL DEFAULT 1")
         if "is_admin" not in columns:
             g.ecsc_udb.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+        if "reset_pw_hash" not in columns:
+            g.ecsc_udb.execute("ALTER TABLE users ADD COLUMN reset_pw_hash TEXT")
+        if "reset_expires" not in columns:
+            g.ecsc_udb.execute("ALTER TABLE users ADD COLUMN reset_expires REAL")
+        if "must_change_password" not in columns:
+            g.ecsc_udb.execute(
+                "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0"
+            )
         g.ecsc_udb.commit()
     return g.ecsc_udb
 
@@ -59,8 +76,17 @@ def login_required(f):
     def w(*a, **k):
         if "ecsc_uid" not in session:
             return redirect(url_for("ecsc.login", next=request.full_path if request.method == "GET" else None))
+        if must_change_password(session["ecsc_uid"]) and request.endpoint != "ecsc.change_password":
+            return redirect(url_for("ecsc.change_password"))
         return f(*a, **k)
     return w
+
+
+def must_change_password(user_id):
+    row = users_db().execute(
+        "SELECT must_change_password FROM users WHERE id=?", (user_id,)
+    ).fetchone()
+    return row is None or bool(row["must_change_password"])
 
 
 def admin_required(f):
@@ -69,6 +95,8 @@ def admin_required(f):
         uid = session.get("ecsc_uid")
         if uid is None:
             return redirect(url_for("ecsc.login", next=request.full_path if request.method == "GET" else None))
+        if must_change_password(uid):
+            return redirect(url_for("ecsc.change_password"))
         admin = users_db().execute(
             "SELECT 1 FROM users WHERE id=? AND approved=1 AND is_admin=1", (uid,)
         ).fetchone()
@@ -127,6 +155,39 @@ def _throttled(key):
     return db.execute("SELECT COUNT(*) FROM attempts WHERE key=?", (key,)).fetchone()[0] >= 8
 
 
+def _send_temporary_password(email, temporary_password):
+    host = common.setting("ECSC_SMTP_HOST")
+    sender = common.setting("ECSC_SMTP_FROM")
+    if not host or not sender:
+        raise RuntimeError("ECSC_SMTP_HOST and ECSC_SMTP_FROM must be configured")
+
+    port = int(common.setting("ECSC_SMTP_PORT", default="587"))
+    username = common.setting("ECSC_SMTP_USERNAME")
+    password = common.setting("ECSC_SMTP_PASSWORD")
+    use_ssl = common.setting("ECSC_SMTP_USE_SSL", default="0") == "1"
+    use_tls = common.setting("ECSC_SMTP_USE_TLS", default="1") == "1"
+    message = EmailMessage()
+    message["Subject"] = "Your temporary eCSC password"
+    message["From"] = sender
+    message["To"] = email
+    message.set_content(
+        "A temporary password was requested for your eCSC account.\n\n"
+        f"Temporary password: {temporary_password}\n\n"
+        "Sign in with this password within 30 minutes. You will be asked to "
+        "choose a new password before accessing your account. If you did not "
+        "request this, you can ignore this email."
+    )
+
+    smtp_class = smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
+    smtp_options = {"context": ssl.create_default_context()} if use_ssl else {}
+    with smtp_class(host, port, timeout=15, **smtp_options) as smtp:
+        if use_tls and not use_ssl:
+            smtp.starttls(context=ssl.create_default_context())
+        if username:
+            smtp.login(username, password or "")
+        smtp.send_message(message)
+
+
 def _safe_next(n):
     return n if n and n.startswith("/") and not n.startswith("//") else url_for("source_search")
 
@@ -140,18 +201,159 @@ def login():
             flash("Too many failed attempts. Try again in 15 minutes.", "error")
         else:
             u = users_db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-            if u and check_password_hash(u["pw_hash"], request.form.get("password", "")):
+            supplied_password = request.form.get("password", "")
+            valid_password = bool(u and check_password_hash(u["pw_hash"], supplied_password))
+            valid_temporary_password = bool(
+                u
+                and u["reset_pw_hash"]
+                and u["reset_expires"]
+                and u["reset_expires"] >= time.time()
+                and check_password_hash(u["reset_pw_hash"], supplied_password)
+            )
+            if u and (valid_password or valid_temporary_password):
                 if not u["approved"]:
                     flash("Your account request is awaiting approval.", "info")
                     return render_template("ecsc/login.html")
+                must_change_password = bool(u["must_change_password"] or valid_temporary_password)
+                if valid_temporary_password:
+                    users_db().execute(
+                        "UPDATE users SET must_change_password=1,reset_pw_hash=NULL,"
+                        "reset_expires=NULL WHERE id=?",
+                        (u["id"],),
+                    )
+                    users_db().commit()
                 session.clear()
                 session["ecsc_uid"], session["ecsc_email"] = u["id"], u["email"]
+                if must_change_password:
+                    session["ecsc_password_change_required"] = True
                 session.permanent = True
+                if must_change_password:
+                    return redirect(url_for("ecsc.change_password"))
                 return redirect(_safe_next(request.args.get("next")))
             users_db().execute("INSERT INTO attempts VALUES (?,?)", (key, time.time()))
             users_db().commit()
             flash("Invalid email or password.", "error")
     return render_template("ecsc/login.html")
+
+
+@bp.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        key = f"password-reset|{request.remote_addr}"
+        if _throttled(key):
+            logger.warning("Password reset request rate limit reached for %s", request.remote_addr)
+        else:
+            users_db().execute("INSERT INTO attempts VALUES (?,?)", (key, time.time()))
+            users_db().commit()
+            if _EMAIL_RE.fullmatch(email):
+                user = users_db().execute(
+                    "SELECT id FROM users WHERE email=?", (email,)
+                ).fetchone()
+                if user:
+                    temporary_password = secrets.token_urlsafe(24)
+                    try:
+                        _send_temporary_password(email, temporary_password)
+                    except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
+                        logger.exception("Could not send temporary password email")
+                    else:
+                        users_db().execute(
+                            "UPDATE users SET reset_pw_hash=?,reset_expires=? WHERE id=?",
+                            (
+                                generate_password_hash(temporary_password),
+                                time.time() + _PASSWORD_RESET_TTL,
+                                user["id"],
+                            ),
+                        )
+                        users_db().commit()
+        flash(
+            "If an account exists for that email, a temporary password will be sent shortly.",
+            "info",
+        )
+        return redirect(url_for("ecsc.forgot_password"))
+    return render_template("ecsc/forgot_password.html")
+
+
+@bp.route("/change-password", methods=["GET", "POST"])
+def change_password():
+    user_id = session.get("ecsc_uid")
+    if user_id is None:
+        return redirect(url_for("ecsc.login"))
+    user = users_db().execute(
+        "SELECT email,pw_hash,must_change_password FROM users WHERE id=?",
+        (user_id,),
+    ).fetchone()
+    if user is None:
+        session.clear()
+        return redirect(url_for("ecsc.login"))
+
+    must_change = bool(user["must_change_password"])
+    if request.method == "POST":
+        new_password = request.form.get("new_password", "")
+        confirmation = request.form.get("confirm_password", "")
+        error = None
+        if not must_change and not check_password_hash(
+            user["pw_hash"], request.form.get("current_password", "")
+        ):
+            error = "Current password is incorrect."
+        elif len(new_password) < 10:
+            error = "Password must be at least 10 characters."
+        elif new_password != confirmation:
+            error = "The new passwords do not match."
+        if error:
+            flash(error, "error")
+        else:
+            users_db().execute(
+                "UPDATE users SET pw_hash=?,must_change_password=0,"
+                "reset_pw_hash=NULL,reset_expires=NULL WHERE id=?",
+                (generate_password_hash(new_password), user_id),
+            )
+            users_db().commit()
+            session.pop("ecsc_password_change_required", None)
+            flash("Your password has been updated.", "ok")
+            return redirect(url_for("ecsc.profile"))
+    return render_template("ecsc/change_password.html", must_change=must_change)
+
+
+@bp.route("/profile", methods=["GET", "POST"])
+@login_required
+def profile():
+    user_id = session["ecsc_uid"]
+    user = users_db().execute(
+        "SELECT email,institution,pw_hash FROM users WHERE id=?", (user_id,)
+    ).fetchone()
+    if user is None:
+        session.clear()
+        return redirect(url_for("ecsc.login"))
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        institution = request.form.get("institution", "").strip()
+        error = None
+        if not check_password_hash(user["pw_hash"], request.form.get("current_password", "")):
+            error = "Current password is incorrect."
+        elif not _EMAIL_RE.fullmatch(email) or len(email) > 254:
+            error = "Enter a valid email address."
+        elif not institution:
+            error = "Enter your institution."
+        elif len(institution) > 200:
+            error = "Institution must be 200 characters or fewer."
+        if error:
+            flash(error, "error")
+        else:
+            try:
+                users_db().execute(
+                    "UPDATE users SET email=?,institution=? WHERE id=?",
+                    (email, institution, user_id),
+                )
+                users_db().commit()
+            except sqlite3.IntegrityError:
+                users_db().rollback()
+                flash("An account with that email already exists.", "error")
+            else:
+                session["ecsc_email"] = email
+                flash("Your account details have been updated.", "ok")
+                return redirect(url_for("ecsc.profile"))
+    return render_template("ecsc/profile.html", user=user)
 
 
 @bp.route("/register", methods=["GET", "POST"])
@@ -199,6 +401,13 @@ def register():
 def logout():
     session.clear()
     return redirect(url_for("ecsc.login"))
+
+
+@bp.route("/sign-out")
+def sign_out():
+    if "ecsc_uid" not in session:
+        return redirect(url_for("ecsc.login"))
+    return render_template("ecsc/sign_out.html")
 
 
 @bp.cli.command("add-user")
