@@ -90,6 +90,9 @@ R2_CATALOG_KEY = os.environ.get("R2_CATALOG_KEY", "CSC_AGN_prepared.fits")
 R2_SPECTRAL_DB_KEY = os.environ.get(
     "R2_SPECTRAL_DB_KEY", "CSC_AGN_spectral_fits.sqlite"
 )
+R2_SPECTRAL_FITS_KEY = os.environ.get(
+    "R2_SPECTRAL_FITS_KEY", "eCSC_spectral_information.fits"
+)
 _r2_client_instance = None
 
 # Boolean-like flag columns that can be overplotted in the viewer
@@ -113,6 +116,7 @@ def ensure_data():
     if STORAGE_BACKEND == "r2":
         _ensure_r2_file(R2_CATALOG_KEY, DATA_FILE)
         _ensure_r2_file(R2_SPECTRAL_DB_KEY, SPECTRAL_DB)
+        _ensure_r2_file(R2_SPECTRAL_FITS_KEY, SPECTRAL_FITS_FILE)
     elif not DATA_FILE.exists():
         DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
         print("Downloading data file from Google Drive (first run only)...")
@@ -192,6 +196,27 @@ def _ensure_r2_file(object_key, destination):
                 )
             finally:
                 connection.close()
+        elif destination == SPECTRAL_FITS_FILE:
+            with fits.open(temporary_path, memmap=True) as hdul:
+                table_hdu = next(
+                    (
+                        hdu for hdu in hdul
+                        if getattr(hdu, "data", None) is not None
+                        and getattr(hdu, "columns", None) is not None
+                    ),
+                    None,
+                )
+                columns = (
+                    {column.lower() for column in table_hdu.columns.names}
+                    if table_hdu is not None
+                    else set()
+                )
+                required_columns = {"csc_id", "nbursts_file"}
+                if not required_columns.issubset(columns):
+                    raise RuntimeError(
+                        f"Cloudflare R2 object '{object_key}' is not a valid "
+                        "eCSC spectral-information FITS catalog."
+                    )
         os.replace(temporary_path, destination)
     except Exception:
         temporary_path.unlink(missing_ok=True)
