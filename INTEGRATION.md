@@ -73,6 +73,10 @@ python -m ecsc.ingest_spectra /path/to/spectrum_files
 Files are matched by name to the `source_file` column (SDSS `spec-…fits`, DESI `desiSp1d_…fits`) or the NBURSTS file name.
 Until a source has a spectrum its page says so. Send me one SDSS, one DESI and one NBURSTS file if any fail to read.
 
+On the signed-in source details page (opened with **Full details** in the sky viewer), a source with an NBURSTS FITS file displays its observed spectrum, total fit, additive continuum, and available fit-component arrays. The plot supports panning, zooming, and observed/rest-frame switching when the file contains a valid redshift. It reads files from `ECSC_NBURSTS_SPECTRA_DIR` when configured; otherwise it checks the ECSC spectra directory, `ecsc/data/spectra`, and the usual release spectra locations. Component labels follow the per-source `OUTFLOW`/`BROAD` flags, line measurements, and fit widths: ID 0 is stellar continuum, ID 1 is NL, ID 2 is Outflow when present or Broad otherwise, and ID 3 is Broad when both Outflow and Broad are present.
+
+The homepage sky map overlays three source sets: master-level positions from `data/master_level_sources.tsv` in deep purple, all sources in `CSC_AGN_prepared.fits` in purple, and sources whose fit supplement is `CSC_AGN_nov16` in lavender. The fit overlay is built from the `CSC_AGN_spectral_fits.sqlite` supplement. Both the homepage map and full skyviewer render source positions on an interactive Mollweide projection; drag to pan, scroll or use the zoom buttons to zoom, and use Whole sky to reset. Catalog layers can be toggled independently, and signed-in users can filter the map by AGN or BPT source category. Marker clicks require sign-in; matched sources open their catalog details, while unmatched master-level sources show their name and position.
+
 ## Rebuilding the database from new FITS/ECSV files
 ```bash
 python -m ecsc.prepare_data imbh_sample.fits CSC_AGN_out.txt

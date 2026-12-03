@@ -18,7 +18,17 @@
   table.cols th, table.cols td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
   table.cols th { color: var(--muted); font-weight: 500; width: 40%; }
   table.cols td { font-variant-numeric: tabular-nums; word-break: break-word; }
-  #cutout-err { color: #ff8a80; font-size: 13px; }
+  #cutout-err { color: #a3345b; font-size: 13px; }
+  #spectrum-section { margin: 24px 0; }
+  #spectrum-status { color: var(--muted); margin: 8px 0; }
+  #spectrum-status.err { color: #a3345b; }
+  .spectrum-toolbar, .spectrum-series { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; }
+  .spectrum-toolbar button { cursor: pointer; }
+  .spectrum-toolbar button[aria-pressed="true"] { border-color: var(--accent); background: #f1eafb; }
+  .spectrum-series label { display: inline-flex; align-items: center; gap: 5px; }
+  #spectrum-chart { display: block; width: 100%; height: 340px; touch-action: none; background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: grab; }
+  #spectrum-chart:active { cursor: grabbing; }
+  .spectrum-note { color: var(--muted); font-size: 13px; }
 </style>
 {% endblock %}
 
@@ -49,6 +59,26 @@
     <a href="https://aladin.cds.unistra.fr/AladinLite/?target={{ '%.6f' % ra }}+{{ '%+.6f' % dec }}&amp;fov=0.05"
        target="_blank" rel="noopener">Open in Aladin Lite</a>
   </div>
+
+  {% if source_id is not none %}
+  <section id="spectrum-section" data-source-id="{{ source_id }}" aria-labelledby="spectrum-heading">
+    <h2 id="spectrum-heading">Spectrum</h2>
+    <p id="spectrum-status" role="status" aria-live="polite">Loading spectrum…</p>
+    <div id="spectrum-plot" hidden>
+      <div class="spectrum-toolbar">
+        <button id="spectrum-observed" type="button" aria-pressed="true">Observed frame</button>
+        <button id="spectrum-rest" type="button" aria-pressed="false">Rest frame</button>
+        <button id="spectrum-zoom-in" type="button">Zoom in</button>
+        <button id="spectrum-zoom-out" type="button">Zoom out</button>
+        <button id="spectrum-reset" type="button">Reset zoom</button>
+      </div>
+      <div id="spectrum-series" class="spectrum-series"></div>
+      <canvas id="spectrum-chart" role="img"
+              aria-label="Interactive spectrum. Drag to pan and use the mouse wheel to zoom."></canvas>
+      <p class="spectrum-note">Drag to pan; use the mouse wheel or buttons to zoom. Component IDs: 0 = stellar continuum, 1 = NL, 2 = Outflow when present (otherwise Broad); when both are present, 3 = Broad.</p>
+    </div>
+  </section>
+  {% endif %}
 
   <h2>All catalogue columns</h2>
   <table class="cols">
@@ -84,9 +114,10 @@
       survey: 'P/DSS2/color', target: RA + ' ' + DEC, fov: 0.03,
       showReticle: false, showFullscreenControl: false, showGotoControl: false, showSimbadPointerControl: false
     });
-    const cat = A.catalog({ name: 'Source', sourceSize: 22, color: '#8a71c6', shape: 'circle' });
+    const cat = A.catalog({ name: 'Source', sourceSize: 22, color: '#7046a8', shape: 'circle' });
     aladin.addCatalog(cat);
     cat.addSources([A.source(RA, DEC, {})]);
   }
 </script>
+<script type="module" src="{{ url_for('static', filename='source_spectrum.js') }}"></script>
 {% endblock %}

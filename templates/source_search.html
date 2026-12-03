@@ -121,13 +121,13 @@
               <option value="{{ value }}" {{ 'selected' if value in category_filter }}>{{ label }}</option>
             {% endfor %}
           </select>
-          <p class="advanced-help">AGN includes IR wedge, IR line, or optical BPT classification.</p>
+          <p class="advanced-help">AGN includes X-ray, IR wedge, IR line, or optical BPT classification.</p>
         </div>
         <div class="filter-group" id="quick-agn-methods">
           <h3>AGN identification</h3>
           <p class="advanced-help">Optional methods to include for AGN.</p>
           <div class="check-list">
-            {% for value, label in [('wedge', 'IR (wedge)'), ('line', 'IR (line)'), ('optical', 'Optical (BPT)')] %}
+            {% for value, label in [('wedge', 'IR (wedge)'), ('line', 'IR (line)'), ('optical', 'Optical (BPT)'), ('xray', 'X-ray')] %}
               <label class="check-pill"><input type="checkbox" name="agn_method" value="{{ value }}" {{ 'checked' if value in agn_method_filter }}> {{ label }}</label>
             {% endfor %}
           </div>
@@ -219,7 +219,8 @@
             {% for value, label in [
               ('wedge', 'IR AGN: wedge'),
               ('line', 'IR AGN: line'),
-              ('optical', 'Optical AGN: BPT')
+              ('optical', 'Optical AGN: BPT'),
+              ('xray', 'X-ray AGN')
             ] %}
               <label class="check-pill"><input type="checkbox" name="agn_method" value="{{ value }}" {{ 'checked' if value in agn_method_filter }}> {{ label }}</label>
             {% endfor %}

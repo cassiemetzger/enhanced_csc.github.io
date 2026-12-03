@@ -6,6 +6,7 @@
 {% block head %}
 <style>
   .home-intro { text-align: center; }
+  .home-intro + main { padding-top: 8px; }
   .home-intro h1 { margin: 0 0 4px; }
   .home-intro p { margin: 0; }
 </style>
@@ -13,9 +14,27 @@
 {% block content %}
 <main class="home-intro">
   <h1>The enhanced <em>Chandra</em> Source Catalog</h1>
-  <p>Release 2.2</p>
+  <p>Preliminary Release</p>
+</main>
+<main>
+  <p>
+  Welcome to the preliminary release of the enhanced
+  <em>Chandra</em> Source Catalog (eCSC)!
+  The eCSC is a catalog of 432,713 unique compact and extended X-ray sources detected at the master level in release 2.2
+  of the <a href = "https://cxc.cfa.harvard.edu/csc/"><em>Chandra</em> Source Catalog (CSC) </a>.
+  We use <code>NWAY</code>, a Bayesian-based cross-matching algorithm, to provide multiwavelength crossmatches for all extragalactic eCSC sources that are significantly detected 
+  in at least one of the Chandra bands. Currently, we provide crossmatches for all significantly detected extragalactic eCSC sources with 
+  the following catalogs: the 17th and 20th releases of the Sloan Digital Sky Survey (SDSS; <a href= "https://scixplorer.org/abs/2022ApJS..259...35A/abstract?fromADS=true&ads_compat=1">Abdurro'uf et al. 2022</a>; <a href = "https://arxiv.org/abs/2607.26149"> SDSS Collaboration et al. 2026</a>), 
+  the first release of the Dark Energy Spectroscopic Instrument (DESI; <a href = "https://arxiv.org/abs/2503.14745"> DESI Collaboration et al. 2026</a>), 
+  AGN-DB (<a href = "https://scixplorer.org/abs/2026arXiv260904322P/abstract?fromADS=true&ads_compat=1">Peca et al. 2026</a>), 
+  the AllWISE catalog (<a href= "https://scixplorer.org/abs/2013wise.rept....1C/abstract?fromADS=true&ads_compat=1">Cutri et al. 2013</a>), 
+  the 11th release of the <a href = "https://www.legacysurvey.org/dr11/description/">Legacy Survey</a>,
+  and the Pan-STARRS survey (<a href = "https://scixplorer.org/abs/2020ApJS..251....7F/abstract?fromADS=true&ads_compat=1">Flewelling et al. 2020</a>). 
+  </p>
 </main>
 <section class="viewer" aria-label="Sky viewer">
-  <iframe src="/skyviewer" title="Sky viewer"></iframe>
+  <iframe src="/skyviewer?catalog=homepage" title="Catalog source sky viewer"></iframe>
 </section>
+
+
 {% endblock %}

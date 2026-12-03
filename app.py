@@ -15,7 +15,7 @@ from astropy.io import fits
 from astropy.table import Table
 from ecsc.common import DATA as ECSC_DATA_DIR
 from flask import (
-    Flask, Response, abort, redirect, render_template, request, send_file,
+    Flask, Response, abort, jsonify, redirect, render_template, request, send_file,
     session, stream_with_context, url_for,
 )
 import gdown
@@ -59,6 +59,7 @@ DATA_DIR = Path(os.environ.get("CSC_AGN_DATA_CACHE", DEFAULT_DATA_DIR))
 DATA_FILE = Path(os.environ.get(
     "CSC_AGN_DATA_FILE", DATA_DIR / "CSC_AGN_prepared.fits"
 ))
+MASTER_SOURCES_FILE = Path(__file__).parent / "data" / "master_level_sources.tsv"
 SPECTRAL_DB = Path(os.environ.get(
     "CSC_AGN_SPECTRAL_DB",
     DATA_DIR / "CSC_AGN_spectral_fits.sqlite",
@@ -71,6 +72,17 @@ NBURSTS_ARCHIVE = Path(os.environ.get(
     "CSC_AGN_NBURSTS_ARCHIVE",
     ECSC_DATA_DIR / "release" / "nbursts_spectra.zip",
 ))
+NBURSTS_SPECTRA_DIRS = tuple(
+    Path(path)
+    for path in dict.fromkeys((
+        os.environ.get("ECSC_NBURSTS_SPECTRA_DIR", ""),
+        ECSC_DATA_DIR / "spectra",
+        Path(__file__).parent / "ecsc" / "data" / "spectra",
+        DATA_DIR / "release" / "spectra",
+        DATA_DIR / "spectra",
+    ))
+    if path
+)
 DRIVE_FILE_ID = "1lszZgVoO0X01oQq7IXQItBTqXD6U8aE8"
 R2_BUCKET = os.environ.get("R2_BUCKET")
 R2_CATALOG_KEY = os.environ.get("R2_CATALOG_KEY", "CSC_AGN_prepared.fits")
@@ -258,12 +270,129 @@ def read_data():
                 record["name"] = clean_name(data[name_col][source_id])
                 fit = fit_sources.get(record["name"], (False, None, None, False, None))
                 record["has_fit"], record["spectral_fit_source"] = fit[:2]
+                record["bpt_class"] = fit[2]
                 for label, col in extra_cols:
                     record[label] = jsonable(data[col][source_id])
                 for flag, col in flag_cols.items():
                     record[flag] = to_bool(data[col][source_id]) if col else False
             records.append(record)
     return records
+
+
+def _master_coordinate(value, right_ascension):
+    parts = value.strip().split()
+    if len(parts) == 1:
+        return float(parts[0])
+    if len(parts) != 3:
+        raise ValueError(f"Invalid coordinate in {MASTER_SOURCES_FILE}: {value!r}")
+    sign = -1 if parts[0].startswith("-") else 1
+    degrees = abs(float(parts[0])) + float(parts[1]) / 60 + float(parts[2]) / 3600
+    return sign * degrees * (15 if right_ascension else 1)
+
+
+@lru_cache(maxsize=2)
+def _read_master_sources(mtime_ns):
+    records = []
+    with MASTER_SOURCES_FILE.open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(
+            (line for line in stream if not line.startswith("#")),
+            delimiter="\t",
+        )
+        required = {"name", "ra", "dec"}
+        if not required.issubset(reader.fieldnames or ()):
+            raise ValueError(
+                f"{MASTER_SOURCES_FILE} must include name, ra, and dec columns."
+            )
+        for source_id, row in enumerate(reader):
+            name = (row.get("name") or "").strip()
+            ra = _master_coordinate(row.get("ra") or "", right_ascension=True)
+            dec = _master_coordinate(row.get("dec") or "", right_ascension=False)
+            if not name or not (math.isfinite(ra) and math.isfinite(dec)):
+                raise ValueError(
+                    f"Invalid master-source row {source_id + 1} in {MASTER_SOURCES_FILE}."
+                )
+            if not 0 <= ra < 360 or not -90 <= dec <= 90:
+                raise ValueError(
+                    f"Out-of-range coordinates in master-source row {source_id + 1}."
+                )
+            records.append((source_id, name, ra, dec))
+    return tuple(records)
+
+
+def get_master_sources():
+    if not MASTER_SOURCES_FILE.is_file():
+        raise FileNotFoundError(
+            f"Master-level source catalog is missing: {MASTER_SOURCES_FILE}"
+        )
+    return _read_master_sources(MASTER_SOURCES_FILE.stat().st_mtime_ns)
+
+
+def read_master_source_data():
+    signed_in = "ecsc_uid" in session
+    master_sources = get_master_sources()
+    if not signed_in:
+        return [
+            {"id": source_id, "RA": ra, "DEC": dec}
+            for source_id, _name, ra, dec in master_sources
+        ]
+
+    table, index = get_table()
+    lookup = {name.lower(): name for name in table.colnames}
+    flag_cols = {flag: lookup.get(flag.lower()) for flag in FLAGS}
+    fit_sources = get_fit_sources()
+    records = []
+    for master_id, name, ra, dec in master_sources:
+        source_id = index.get(name.lower())
+        record = {
+            "id": master_id,
+            "RA": ra,
+            "DEC": dec,
+            "name": name,
+            "source_id": source_id,
+            "has_fit": False,
+            "spectral_fit_source": None,
+            "bpt_class": None,
+        }
+        fit = fit_sources.get(name)
+        if fit:
+            record["has_fit"], record["spectral_fit_source"] = fit[:2]
+            record["bpt_class"] = fit[2]
+        for flag, column in flag_cols.items():
+            record[flag] = (
+                to_bool(table[column][source_id])
+                if column is not None and source_id is not None
+                else False
+            )
+        for column in EXTRA_COLUMNS:
+            table_column = lookup.get(column.lower())
+            if table_column is not None and source_id is not None:
+                record[column] = jsonable(table[table_column][source_id])
+        records.append(record)
+    return records
+
+
+def read_homepage_source_data():
+    if not SPECTRAL_DB.is_file():
+        raise FileNotFoundError(
+            f"Spectral-fit supplement is missing: {SPECTRAL_DB}"
+        )
+    prepared = read_data()
+    master = read_master_source_data()
+    fit_sources = get_fit_sources()
+    table, index = get_table()
+    prepared_ids = {record["id"] for record in prepared}
+    fit_source_ids = sorted({
+        index[name.lower()]
+        for name, fit in fit_sources.items()
+        if fit[1] == "CSC_AGN_nov16"
+        and name.lower() in index
+        and index[name.lower()] in prepared_ids
+    })
+    return {
+        "master": master,
+        "prepared": prepared,
+        "spectral_ids": fit_source_ids,
+    }
 
 
 def login_required(view):
@@ -280,7 +409,7 @@ def login_required(view):
 _cache = {
     "mtime": None, "table": None, "index": None, "names": None,
     "luminosities": None, "redshifts": None,
-    "numeric_columns": None, "type1_candidates": None,
+    "numeric_columns": None, "type1_candidates": None, "xray_agn": None,
 }
 _fit_cache = {"mtime": None, "sources": None, "missing_logged": False}
 _search_fit_cache = {"mtime": None, "bpt": None, "nbursts": None, "classes": None}
@@ -324,6 +453,130 @@ def get_catalog_column_info():
 
 def _spectral_connection():
     return sqlite3.connect(f"{SPECTRAL_DB.resolve().as_uri()}?mode=ro", uri=True)
+
+
+def _nbursts_spectrum_path(filename):
+    if not filename or Path(filename).name != filename or not filename.lower().endswith(".fits"):
+        return None
+    for directory in NBURSTS_SPECTRA_DIRS:
+        root = directory.resolve()
+        candidate = root / filename
+        if candidate.is_file() and candidate.resolve().parent == root:
+            return candidate
+    return None
+
+
+def _spectrum_array(values):
+    return [
+        float(value) if math.isfinite(float(value)) else None
+        for value in np.asarray(values, dtype=float).ravel()
+    ]
+
+
+def _fit_component_labels(source_name):
+    connection = _spectral_connection()
+    try:
+        row = connection.execute(
+            "SELECT data_json FROM spectral_fits WHERE source_name=?",
+            (source_name,),
+        ).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        return {}
+    fit_data = json.loads(row[0])
+
+    def has_width(field):
+        try:
+            width = float(fit_data[field])
+        except (KeyError, TypeError, ValueError):
+            return False
+        return math.isfinite(width) and width > 0
+
+    def has_component(flag, width, suffix):
+        return (
+            to_bool(fit_data.get(flag))
+            or has_width(width)
+            or any(
+                field.endswith(suffix)
+                and not field.startswith(("E_", "FWHM_"))
+                and value is not None
+                for field, value in fit_data.items()
+            )
+        )
+
+    has_outflow = has_component("OUTFLOW", "FWHM_OUT", "_OUT")
+    has_broad = has_component("BROAD", "FWHM_BL", "_BL")
+    labels = {0: "Stellar continuum", 1: "NL"}
+    if has_outflow:
+        labels[2] = "Outflow"
+    if has_broad:
+        labels[3 if has_outflow else 2] = "Broad"
+    return labels
+
+
+def _load_nbursts_spectrum(path, source_name, component_labels):
+    with fits.open(path, memmap=True) as hdus:
+        if "SPECTRUM" not in hdus or hdus["SPECTRUM"].data is None:
+            raise ValueError(f"{path.name} has no SPECTRUM table.")
+        table = hdus["SPECTRUM"]
+        if len(table.data) == 0:
+            raise ValueError(f"{path.name} has an empty SPECTRUM table.")
+        row = table.data[0]
+        wave = np.asarray(row["WAVE"], dtype=float).ravel()
+        flux = np.asarray(row["FLUX"], dtype=float).ravel()
+        if not (len(wave) == len(flux) and len(wave)):
+            raise ValueError(f"{path.name} has incompatible wavelength and flux arrays.")
+
+        components = []
+        if "FIT_COMP" in table.columns.names:
+            if "COMP_LOSVDID" not in table.columns.names:
+                raise ValueError(f"{path.name} has fit components without LOSVD IDs.")
+            values = np.asarray(row["FIT_COMP"], dtype=float)
+            ids = np.asarray(row["COMP_LOSVDID"], dtype=float).ravel()
+            if values.ndim != 2 or not ids.size:
+                raise ValueError(f"{path.name} has invalid fit-component arrays.")
+            if values.shape[0] == len(ids):
+                component_arrays = values
+            elif values.shape[1] == len(ids):
+                component_arrays = values.T
+            else:
+                raise ValueError(f"{path.name} fit components do not match their LOSVD IDs.")
+            if any(len(component) != len(wave) for component in component_arrays):
+                raise ValueError(f"{path.name} fit components do not match its wavelength array.")
+            components = [
+                {
+                    "id": int(component_id),
+                    "label": component_labels.get(int(component_id), f"LOSVD {int(component_id)}"),
+                    "values": _spectrum_array(component),
+                }
+                for component_id, component in zip(ids, component_arrays)
+                if math.isfinite(float(component_id))
+            ]
+
+        redshift = hdus[0].header.get("Z", table.header.get("Z"))
+        try:
+            redshift = float(redshift)
+        except (TypeError, ValueError):
+            redshift = None
+        if redshift is not None and not math.isfinite(redshift):
+            redshift = None
+
+        return {
+            "name": source_name,
+            "wave": _spectrum_array(wave),
+            "flux": _spectrum_array(flux),
+            "err": _spectrum_array(row["ERROR"]) if "ERROR" in table.columns.names else None,
+            "model": _spectrum_array(row["FIT"]) if "FIT" in table.columns.names else None,
+            "additive_continuum": (
+                _spectrum_array(row["ADD_CONT"])
+                if "ADD_CONT" in table.columns.names
+                else None
+            ),
+            "components": components,
+            "z": redshift,
+            "wave_unit": "Angstrom",
+        }
 
 
 def get_fit_sources():
@@ -437,6 +690,10 @@ def get_table():
             (to_bool(value) for value in table[lookup["ir_agn_line"]]),
             dtype=bool, count=len(table),
         ) if "ir_agn_line" in lookup else np.zeros(len(table), dtype=bool)
+        xray_agn = np.fromiter(
+            (to_bool(value) for value in table[lookup["xray_agn"]]),
+            dtype=bool, count=len(table),
+        ) if "xray_agn" in lookup else np.zeros(len(table), dtype=bool)
         type1_col = lookup.get("type1_candidate")
         type1_candidates = np.fromiter(
             (to_bool(value) for value in table[type1_col]),
@@ -446,7 +703,8 @@ def get_table():
             mtime=mtime, table=table, index=index, names=names, luminosities=luminosities,
             redshifts=redshifts,
             numeric_columns=numeric_columns,
-            ir_wedge=ir_wedge, ir_line=ir_line, type1_candidates=type1_candidates,
+            ir_wedge=ir_wedge, ir_line=ir_line, xray_agn=xray_agn,
+            type1_candidates=type1_candidates,
         )
     return _cache["table"], _cache["index"]
 
@@ -641,7 +899,7 @@ def sexagesimal(ra, dec):
     return f"{hh:02d}:{mm:02d}:{ss:05.2f}", f"{sign}{dd:02d}:{dm:02d}:{ds:04.1f}"
 
 
-def render_source_row(table, row):
+def render_source_row(table, row, source_id):
     lookup = {c.lower(): c for c in table.colnames}
     ra, dec = float(row[lookup["ra"]]), float(row[lookup["dec"]])
     ra_hms, dec_dms = sexagesimal(ra, dec)
@@ -660,6 +918,7 @@ def render_source_row(table, row):
     return render_template(
         "source.html",
         name=source_name,
+        source_id=source_id,
         ra=ra, dec=dec, ra_hms=ra_hms, dec_dms=dec_dms,
         flags=flags, columns=columns,
     )
@@ -672,7 +931,7 @@ def source(name):
     i = index.get(name.strip().lower())
     if i is None:
         abort(404)
-    return render_source_row(table, table[i])
+    return render_source_row(table, table[i], i)
 
 
 @app.route("/source/id/<int:source_id>")
@@ -681,7 +940,58 @@ def source_by_id(source_id):
     table, _ = get_table()
     if source_id < 0 or source_id >= len(table):
         abort(404)
-    return render_source_row(table, table[source_id])
+    return render_source_row(table, table[source_id], source_id)
+
+
+@app.route("/source/master/<int:master_id>")
+@login_required
+def source_by_master_id(master_id):
+    master_sources = get_master_sources()
+    if master_id < 0 or master_id >= len(master_sources):
+        abort(404)
+    _, name, ra, dec = master_sources[master_id]
+    table, index = get_table()
+    source_id = index.get(name.lower())
+    if source_id is not None:
+        return render_source_row(table, table[source_id], source_id)
+    ra_hms, dec_dms = sexagesimal(ra, dec)
+    return render_template(
+        "source.html",
+        name=name,
+        source_id=None,
+        ra=ra,
+        dec=dec,
+        ra_hms=ra_hms,
+        dec_dms=dec_dms,
+        flags=[
+            {"label": label, "color": color, "set": False}
+            for label, color in FLAG_INFO.values()
+        ],
+        columns=[
+            ("Master-level catalog source", "Yes"),
+            ("RA", f"{ra:.8f}"),
+            ("Dec", f"{dec:.8f}"),
+            ("Has spectral fit", "No"),
+        ],
+    )
+
+
+@app.route("/api/spectrum/<int:source_id>")
+@login_required
+def api_source_spectrum(source_id):
+    table, _ = get_table()
+    if source_id < 0 or source_id >= len(table):
+        abort(404)
+    source_name = clean_name(table["name"][source_id])
+    fit = get_fit_sources().get(source_name)
+    if not fit or not fit[3] or not fit[4]:
+        return jsonify(error="No NBURSTS spectrum is available for this source."), 404
+    spectrum_path = _nbursts_spectrum_path(fit[4])
+    if spectrum_path is None:
+        return jsonify(error="The NBURSTS spectrum file is not available on this server."), 404
+    return jsonify(_load_nbursts_spectrum(
+        spectrum_path, source_name, _fit_component_labels(source_name)
+    ))
 
 
 @app.route("/sources")
@@ -823,7 +1133,7 @@ def source_search():
 
     bpt_values, nbursts_values, bpt_classes = get_search_fit_data()
     category_filter = sorted(set(category_filter) & {"agn", "starforming", "composite", "liner"})
-    agn_method_filter = sorted(set(agn_method_filter) & {"wedge", "line", "optical"})
+    agn_method_filter = sorted(set(agn_method_filter) & {"wedge", "line", "optical", "xray"})
     type_filter = sorted(set(type_filter) & {"1", "2"})
     nbursts_filter = sorted(set(nbursts_filter) & {"0", "1"})
 
@@ -832,6 +1142,7 @@ def source_search():
     redshifts = _cache["redshifts"]
     wedge_values = _cache["ir_wedge"]
     line_values = _cache["ir_line"]
+    xray_values = _cache["xray_agn"]
     type1_values = _cache["type1_candidates"]
     ra_values = np.asarray(table["ra"], dtype=float)
     dec_values = np.asarray(table["dec"], dtype=float)
@@ -882,7 +1193,7 @@ def source_search():
                 valid &= values[source_ids] <= bound["upper_value"]
             source_ids = source_ids[valid]
     if category_filter:
-        is_agn = wedge_values | line_values | (bpt_values == "AGN")
+        is_agn = wedge_values | line_values | xray_values | (bpt_values == "AGN")
         is_starforming = bpt_values == "STARFORMING"
         is_composite = bpt_values == "COMPOSITE"
         is_liner = bpt_values == "LINER"
@@ -904,6 +1215,8 @@ def source_search():
             method_matches |= line_values
         if "optical" in agn_method_filter:
             method_matches |= bpt_values == "AGN"
+        if "xray" in agn_method_filter:
+            method_matches |= xray_values
         source_ids = source_ids[method_matches[source_ids]]
     if len(type_filter) == 1:
         is_type1 = type1_values[source_ids]
@@ -1103,9 +1416,14 @@ def about():
 
 @app.route("/skyviewer")
 def skyviewer():
+    catalog = request.args.get("catalog", "default")
+    if catalog not in {"default", "master", "homepage"}:
+        abort(400, description="Unknown skyviewer catalog.")
     return render_template(
         "skyviewer.html",
         signed_in="ecsc_uid" in session,
+        master_catalog=catalog in {"master", "homepage"},
+        homepage_catalog=catalog == "homepage",
         advanced_url=url_for("source_search"),
         login_url=url_for("ecsc.login", next=url_for("source_search")),
     )
@@ -1336,13 +1654,36 @@ def contact():
 @app.route("/api/data")
 def api_data():
     signed_in = "ecsc_uid" in session
+    dataset = request.args.get("catalog", "default")
+    if dataset not in {"default", "master", "homepage"}:
+        abort(400, description="Unknown skyviewer catalog.")
     key = (
-        DATA_FILE.stat().st_mtime_ns,
-        SPECTRAL_DB.stat().st_mtime_ns if signed_in and SPECTRAL_DB.exists() else None,
+        dataset,
+        (
+            DATA_FILE.stat().st_mtime_ns
+            if dataset in {"default", "homepage"} or signed_in
+            else None
+        ),
+        (
+            MASTER_SOURCES_FILE.stat().st_mtime_ns
+            if dataset in {"master", "homepage"}
+            else None
+        ),
+        (
+            SPECTRAL_DB.stat().st_mtime_ns
+            if (signed_in or dataset == "homepage") and SPECTRAL_DB.exists()
+            else None
+        ),
         signed_in,
     )
     if _api_data_cache["key"] != key:
-        body = app.json.dumps(read_data()).encode("utf-8")
+        if dataset == "homepage":
+            records = read_homepage_source_data()
+        elif dataset == "master":
+            records = read_master_source_data()
+        else:
+            records = read_data()
+        body = app.json.dumps(records).encode("utf-8")
         _api_data_cache.update(
             key=key,
             body=body,

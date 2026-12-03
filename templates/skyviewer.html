@@ -5,205 +5,376 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CSC AGN sky</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0b0d12; color: #e6e9ef;
+  html, body { margin: 0; height: 100%; background: #fff; color: #30243d;
                font: 14px system-ui, sans-serif; }
-  body { display: flex; flex-direction: column; }
-  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; }
-  #sky { flex: 1; min-height: 0; }
-  button, input[type=text], input[type=number], select { background: #1c2230; color: inherit; border: 1px solid #2f3a52;
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 7px 12px; }
+  #map-layout { display: grid; grid-template-columns: minmax(145px, 190px) minmax(0, 1fr) minmax(155px, 205px);
+                gap: 10px; align-items: stretch; flex: 1; min-height: 250px; padding: 8px 10px 4px; }
+  #sky { min-width: 0; min-height: 0; position: relative; overflow: hidden; background: #fff; touch-action: none; }
+  #sky canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  #sky-grid { pointer-events: none; }
+  #sky-points { cursor: grab; }
+  #sky-points:active { cursor: grabbing; }
+  button, select { background: #fff; color: inherit; border: 1px solid #d8cde5;
            border-radius: 6px; padding: 6px 10px; font: inherit; }
   button { cursor: pointer; }
-  button:hover { background: #26304a; }
-  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; }
-  #map-search-controls { display: grid; gap: 9px; border-top: 1px solid #2b3342; }
-  .search-row, .search-filters, .search-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-  .search-row > label, .search-filters > label { display: inline-flex; align-items: center; gap: 6px; }
-  .search-row input[name=q] { flex: 1 1 190px; min-width: 150px; }
-  .search-filters { padding-top: 3px; }
-  .search-filters select { max-width: 210px; }
-  .search-filters fieldset { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin: 0; padding: 3px 8px; border: 1px solid #2f3a52; border-radius: 6px; }
-  .search-filters legend { padding: 0 4px; color: #98a2b3; font-size: 12px; }
-  .search-filters fieldset label { white-space: nowrap; }
-  .search-filters [hidden] { display: none; }
-  .search-actions { justify-content: flex-start; }
-  .search-actions .primary { border-color: #7084ff; background: #36467d; }
-  .search-actions a { color: #b8c5ff; }
-  #search-status { color: #98a2b3; }
-  #search-status.err { color: #ff8a80; }
-  .search-hint { color: #98a2b3; font-size: 12px; }
-  @media (max-width: 700px) {
-    .search-row > label, .search-filters > label, .search-filters select { flex: 1 1 140px; }
-    .search-filters fieldset { flex: 1 1 100%; flex-wrap: wrap; }
-  }
-  #info { border-top: 1px solid #2b3342; padding: 10px 14px; max-height: 30vh; overflow: auto; color: #98a2b3; }
-  #info .title { color: #e6e9ef; font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+  button:hover { background: #f1eafb; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #8a63bd; outline-offset: 2px; }
+  .map-hint { color: #70647d; font-size: 12px; }
+  .map-panel { min-width: 0; overflow: auto; padding: 10px; border: 1px solid #eee8f5; border-radius: 8px;
+               background: #faf8fc; color: #4a3a59; }
+  .map-panel h2 { margin: 0 0 10px; font-size: 13px; font-weight: 650; }
+  .layer-toggle { display: flex; align-items: flex-start; gap: 7px; margin: 0 0 10px; font-size: 12px; line-height: 1.35; cursor: pointer; }
+  .layer-toggle input { margin: 2px 0 0; accent-color: #7046a8; }
+  .layer-toggle i { flex: 0 0 10px; width: 10px; height: 10px; margin-top: 3px; border-radius: 50%; }
+  #map-category { width: 100%; }
+  .panel-hint { margin: 9px 0 0; color: #70647d; font-size: 11px; line-height: 1.4; }
+  #info { border-top: 1px solid #e7e0ef; padding: 8px 14px; max-height: 22vh; overflow: auto; color: #70647d; background: #fff; }
+  #info .title { color: #30243d; font-size: 16px; font-weight: 600; margin-bottom: 6px; }
   #info dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; }
-  #info dt { color: #98a2b3; }
-  #info dd { margin: 0; color: #e6e9ef; word-break: break-word; }
+  #info dt { color: #70647d; }
+  #info dd { margin: 0; color: #30243d; word-break: break-word; }
   #info .chip { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; }
   #info .chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
   #info .head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-  #status { color: #98a2b3; }
-  #status.err { color: #ff8a80; }
+  #status { color: #70647d; }
+  #status.err { color: #b4234a; }
+  @media (max-width: 700px) {
+    body { overflow: auto; }
+    #map-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "sky sky" "layers category"; }
+    #sky { grid-area: sky; height: min(62vw, 360px); min-height: 250px; }
+    #catalog-legend { grid-area: layers; }
+    #category-panel { grid-area: category; }
+    #info { max-height: 24vh; }
+  }
 </style>
 </head>
 <body>
-<div id="sky"></div>
+<div id="map-layout">
+  <aside class="map-panel" id="catalog-legend" aria-label="Catalog layer visibility">
+    <h2>Catalog layers</h2>
+    <div id="layer-toggles"></div>
+  </aside>
+  <div id="sky" role="application" aria-label="Interactive Mollweide sky map">
+    <canvas id="sky-grid" aria-hidden="true"></canvas>
+    <canvas id="sky-points" aria-label="Source positions on a Mollweide projection"></canvas>
+  </div>
+  <aside class="map-panel" id="category-panel">
+    <h2><label for="map-category">Source category</label></h2>
+    <select id="map-category" {% if not signed_in %}disabled{% endif %}>
+      <option value="">All categories</option>
+      <option value="agn">AGN (any method)</option>
+      <option value="starforming">Star-forming (BPT)</option>
+      <option value="composite">Composite (BPT)</option>
+      <option value="liner">LINER (BPT)</option>
+    </select>
+    {% if not signed_in %}<p class="panel-hint"><a href="{{ login_url }}">Sign in</a> to filter by source category.</p>{% endif %}
+  </aside>
+</div>
 <div id="info" aria-live="polite">
-  {% if signed_in %}Click a source to see its details here.{% else %}Sign in to open sources or search by name.{% endif %}
+  {% if signed_in %}Click a source to see its details here.{% else %}Sign in to open source details or download data.{% endif %}
 </div>
 <div class="bar">
   <button id="whole">Whole sky</button>
-  <input type="text" id="find" list="names" size="42"
-         placeholder="{% if signed_in %}Name or coordinates: 10.68 41.27 or 00:42:44.3 +41:16:09{% else %}Coordinates: 10.68 41.27 or 00:42:44.3 +41:16:09{% endif %}">
-  <datalist id="names"></datalist>
-  <label>Zoom to <input type="text" id="fov" value="60" size="5"> arcsec</label>
-  <span id="status">Loading data...</span>
+  <button id="zoom-out" aria-label="Zoom out">−</button>
+  <button id="zoom-in" aria-label="Zoom in">+</button>
+  <span class="map-hint">Drag to pan; scroll or use + / − to zoom; click a source to select it.</span>
+  <span id="status">Loading source positions…</span>
 </div>
-{% if signed_in %}
-<div class="bar" id="map-search-controls">
-  <form id="map-search-form" action="/sources" method="get">
-    <div class="search-row">
-      <label>Source name
-        <input type="text" name="q" placeholder="Source name">
-      </label>
-      <label>RA (deg)
-        <input type="number" step="any" min="0" max="359.999999" name="ra" placeholder="RA">
-      </label>
-      <label>Dec (deg)
-        <input type="number" step="any" min="-90" max="90" name="dec" placeholder="Dec">
-      </label>
-      <label>Radius (arcsec)
-        <input type="number" step="any" min="0.001" max="648000" name="radius_arcsec" value="60">
-      </label>
-    </div>
-    <div class="search-filters">
-      <label>Source category
-        <select name="category" id="map-category">
-          <option value="">All categories</option>
-          <option value="agn">AGN (any method)</option>
-          <option value="starforming">Star-forming (BPT)</option>
-          <option value="composite">Composite (BPT)</option>
-          <option value="liner">LINER (BPT)</option>
-        </select>
-      </label>
-      <fieldset id="map-agn-methods" hidden>
-        <legend>AGN method</legend>
-        <label><input type="checkbox" name="agn_method" value="wedge"> IR (wedge)</label>
-        <label><input type="checkbox" name="agn_method" value="line"> IR (line)</label>
-        <label><input type="checkbox" name="agn_method" value="optical"> Optical (BPT)</label>
-      </fieldset>
-      <label>AGN type
-        <select name="type1">
-          <option value="">Any type</option>
-          <option value="1">Type 1 candidate</option>
-          <option value="2">Type 2 / not Type 1</option>
-        </select>
-      </label>
-      <label>NBURSTS file
-        <select name="nbursts">
-          <option value="">Any</option>
-          <option value="1">Has file</option>
-          <option value="0">No file</option>
-        </select>
-      </label>
-    </div>
-    <div class="search-actions">
-      <button class="primary" type="submit">Search and highlight</button>
-      <button type="reset">Clear filters</button>
-      <a href="{{ advanced_url }}" target="_top">Long form search</a>
-      <span class="search-hint">AGN sources are highlighted in cyan.</span>
-      <span id="search-status" role="status" aria-live="polite"></span>
-    </div>
-  </form>
-</div>
-{% else %}
-<div class="bar" id="map-search-controls">
-  <a href="{{ login_url }}">Sign in to search sources, view details, or download data.</a>
-</div>
-{% endif %}
 
 <script type="module">
   const $ = id => document.getElementById(id);
   const signedIn = {{ 'true' if signed_in else 'false' }};
+  const masterCatalog = {{ 'true' if master_catalog else 'false' }};
+  const homepageCatalog = {{ 'true' if homepage_catalog else 'false' }};
   const status = (t, err) => { $('status').textContent = t; $('status').className = err ? 'err' : ''; };
+  const sourceDetailsUrl = rec => rec.detailsUrl ||
+    (masterCatalog ? '/source/master/' + rec.id : '/source/id/' + rec.id);
+  const mapCanvas = $('sky-points');
+  const gridCanvas = $('sky-grid');
+  const gl = mapCanvas.getContext('webgl', { alpha: true, antialias: true });
+  if (!gl) {
+    status('This browser could not initialize the interactive sky map.', true);
+    throw new Error('WebGL is unavailable');
+  }
 
-  const URLS = [
-    'https://aladin.cds.unistra.fr/AladinLite/api/v3/latest/aladin.js',
-    'https://cdn.jsdelivr.net/npm/aladin-lite@3.7.3-beta/dist/aladin.js'
-  ];
-
-  async function getAladin() {
-    for (const url of URLS) {
-      try { const m = await import(url); const lib = m.default || window.A; if (lib) return lib; }
-      catch (e) { console.warn('Failed to import', url, e); }
+  const vertexShader = `
+    attribute vec2 aPosition;
+    uniform vec2 uScale;
+    uniform vec2 uOffset;
+    uniform float uPointSize;
+    void main() {
+      gl_Position = vec4(aPosition * uScale + uOffset, 0.0, 1.0);
+      gl_PointSize = uPointSize;
     }
-    return null;
+  `;
+  const fragmentShader = `
+    precision mediump float;
+    uniform vec4 uColor;
+    void main() {
+      vec2 point = gl_PointCoord - vec2(0.5);
+      if (dot(point, point) > 0.25) discard;
+      gl_FragColor = uColor;
+    }
+  `;
+
+  function compileShader(type, source) {
+    const shader = gl.createShader(type);
+    if (!shader) throw new Error('Could not allocate a sky map shader.');
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const error = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error('Could not compile the sky map shader: ' + error);
+    }
+    return shader;
   }
 
-  const A = await getAladin();
-  if (!A) { status('Could not load Aladin Lite. See the console for details.', true); throw new Error('Aladin failed to load'); }
-  window.A = A;
-  await A.init;
-
-  const aladin = A.aladin('#sky', {
-    survey: 'P/DSS2/color', projection: 'AIT', target: '0 +0', fov: 360,
-    showReticle: false, showFullscreenControl: false, showGotoControl: false, showSimbadPointerControl: false
-  });
-
-  function zoomTo(ra, dec, fov) {
-    if (typeof aladin.animateToRaDecFoV === 'function') aladin.animateToRaDecFoV(ra, dec, fov, 1.5);
-    else { aladin.gotoRaDec(ra, dec); aladin.setFoV(fov); }
+  const program = gl.createProgram();
+  if (!program) throw new Error('Could not allocate the sky map renderer.');
+  gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vertexShader));
+  gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fragmentShader));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error('Could not link the sky map renderer: ' + gl.getProgramInfoLog(program));
+  }
+  const positionAttribute = gl.getAttribLocation(program, 'aPosition');
+  const scaleUniform = gl.getUniformLocation(program, 'uScale');
+  const offsetUniform = gl.getUniformLocation(program, 'uOffset');
+  const pointSizeUniform = gl.getUniformLocation(program, 'uPointSize');
+  const colorUniform = gl.getUniformLocation(program, 'uColor');
+  const selectedBuffer = gl.createBuffer();
+  if (!selectedBuffer) {
+    throw new Error('Could not allocate sky map buffers.');
   }
 
-  /* ---------- coordinate parsing ---------- */
+  const view = { zoom: 1, panX: 0, panY: 0 };
+  const layers = [];
+  let all = [];
+  let selectedRecord = null;
+  let dragStart = null;
+  let activeCategory = '';
 
-  // "41.27", "+41:16:09", "41 16 09", "41d16m09s" -> { value, sexagesimal }
-  function parseAngle(str) {
-    const s = str.trim().replace(/[hdms°'"′″:]/gi, ' ').replace(/\s+/g, ' ').trim();
-    const parts = s.split(' ');
-    if (!s || parts.length > 3 || parts.some(p => isNaN(Number(p)))) return null;
-    const neg = /^-/.test(parts[0]);
-    const n = parts.map(Number);
-    const v = Math.abs(n[0]) + (n[1] || 0) / 60 + (n[2] || 0) / 3600;
-    return { value: neg ? -v : v, sexagesimal: parts.length > 1 };
-  }
-
-  // Accepts "ra dec" or "ra, dec"; decimal = degrees, sexagesimal RA = hours
-  function parseCoords(text) {
-    text = text.trim();
-    let raStr, decStr;
-    if (text.includes(',')) {
-      const p = text.split(',').map(x => x.trim());
-      if (p.length !== 2) return null;
-      [raStr, decStr] = p;
+  function mollweide(ra, dec) {
+    const degrees = Math.PI / 180;
+    let longitude = ((ra - 180 + 540) % 360 - 180) * degrees;
+    const latitude = Math.max(-90, Math.min(90, dec)) * degrees;
+    if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return null;
+    let theta = latitude;
+    if (Math.abs(latitude) === Math.PI / 2) {
+      theta = Math.sign(latitude) * Math.PI / 2;
     } else {
-      const t = text.split(/\s+/);
-      if (t.length === 2) [raStr, decStr] = t;
-      else if (t.length === 6) { raStr = t.slice(0, 3).join(' '); decStr = t.slice(3).join(' '); }
-      else if (t.length === 4) { raStr = t.slice(0, 2).join(' '); decStr = t.slice(2).join(' '); }
-      else return null;
+      for (let iteration = 0; iteration < 12; iteration++) {
+        const denominator = 2 + 2 * Math.cos(2 * theta);
+        if (Math.abs(denominator) < 1e-12) break;
+        const step = (2 * theta + Math.sin(2 * theta) - Math.PI * Math.sin(latitude)) / denominator;
+        theta -= step;
+        if (Math.abs(step) < 1e-10) break;
+      }
     }
-    const ra = parseAngle(raStr), dec = parseAngle(decStr);
-    if (!ra || !dec) return null;
-    const hasHoursMarker = /[h:]/i.test(raStr);
-    const raDeg = (ra.sexagesimal || hasHoursMarker) ? ra.value * 15 : ra.value;
-    if (raDeg < 0 || raDeg >= 360 || Math.abs(dec.value) > 90) return null;
-    return { ra: raDeg, dec: dec.value };
+    return { x: longitude * Math.cos(theta) / Math.PI, y: Math.sin(theta) / 2 };
   }
 
-  function separationDeg(ra1, dec1, ra2, dec2) {
-    const r = Math.PI / 180;
-    const c = Math.sin(dec1 * r) * Math.sin(dec2 * r) +
-              Math.cos(dec1 * r) * Math.cos(dec2 * r) * Math.cos((ra1 - ra2) * r);
-    return Math.acos(Math.min(1, Math.max(-1, c))) / r;
+  const gridPaths = [];
+  function addGridPath(points) {
+    gridPaths.push(points.map(point => mollweide(point[0], point[1])));
+  }
+  for (let dec = -60; dec <= 60; dec += 30) {
+    addGridPath(Array.from({ length: 181 }, (_, step) => [step * 2, dec]));
+  }
+  for (let ra = 0; ra < 360; ra += 30) {
+    addGridPath(Array.from({ length: 91 }, (_, step) => [ra, -90 + step * 2]));
   }
 
-  const fmtSep = deg => deg * 3600 < 120 ? (deg * 3600).toFixed(1) + '"'
-                      : deg * 60 < 120 ? (deg * 60).toFixed(2) + "'"
-                      : deg.toFixed(3) + ' deg';
+  function mapMetrics() {
+    const rect = mapCanvas.getBoundingClientRect();
+    return { width: rect.width, height: rect.height, fit: Math.min(rect.width / 2, rect.height) };
+  }
 
-  /* ---------- info panel (under the map) ---------- */
+  function screenPoint(point, metrics = mapMetrics()) {
+    return {
+      x: metrics.width / 2 + view.panX + point.x * metrics.fit * view.zoom,
+      y: metrics.height / 2 - view.panY - point.y * metrics.fit * view.zoom
+    };
+  }
+
+  function drawGrid() {
+    const rect = gridCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const ratio = window.devicePixelRatio || 1;
+    gridCanvas.width = Math.round(rect.width * ratio);
+    gridCanvas.height = Math.round(rect.height * ratio);
+    const context = gridCanvas.getContext('2d');
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, rect.width, rect.height);
+    const metrics = mapMetrics();
+    context.save();
+    context.beginPath();
+    for (let step = 0; step <= 180; step++) {
+      const angle = step * Math.PI * 2 / 180;
+      const point = screenPoint({ x: Math.cos(angle), y: Math.sin(angle) / 2 }, metrics);
+      if (step === 0) context.moveTo(point.x, point.y);
+      else context.lineTo(point.x, point.y);
+    }
+    context.closePath();
+    context.strokeStyle = '#b9a8ce';
+    context.lineWidth = 1.2;
+    context.stroke();
+    context.save();
+    context.clip();
+    context.strokeStyle = '#e7e0ef';
+    context.lineWidth = 0.8;
+    for (const path of gridPaths) {
+      context.beginPath();
+      for (let step = 0; step < path.length; step++) {
+        const point = screenPoint(path[step], metrics);
+        if (step === 0) context.moveTo(point.x, point.y);
+        else context.lineTo(point.x, point.y);
+      }
+      context.stroke();
+    }
+    context.restore();
+    context.restore();
+  }
+
+  function resizeMap() {
+    const rect = mapCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const ratio = window.devicePixelRatio || 1;
+    mapCanvas.width = Math.round(rect.width * ratio);
+    mapCanvas.height = Math.round(rect.height * ratio);
+    gl.viewport(0, 0, mapCanvas.width, mapCanvas.height);
+    drawGrid();
+    drawMap();
+  }
+
+  function drawPoints(buffer, count, color, size) {
+    if (!count) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.vertexAttribPointer(positionAttribute, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform4fv(colorUniform, color);
+    gl.uniform1f(pointSizeUniform, size);
+    gl.drawArrays(gl.POINTS, 0, count);
+  }
+
+  function drawMap() {
+    const metrics = mapMetrics();
+    if (!metrics.width || !metrics.height) return;
+    const ratio = window.devicePixelRatio || 1;
+    gl.viewport(0, 0, mapCanvas.width, mapCanvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(program);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enableVertexAttribArray(positionAttribute);
+    gl.uniform2f(
+      scaleUniform,
+      2 * metrics.fit * view.zoom / metrics.width,
+      2 * metrics.fit * view.zoom / metrics.height
+    );
+    gl.uniform2f(
+      offsetUniform,
+      2 * view.panX / metrics.width,
+      2 * view.panY / metrics.height
+    );
+    const pointSize = Math.min(9, Math.max(2.5, 3.2 * Math.sqrt(view.zoom))) * ratio;
+    for (const layer of layers) {
+      if (layer.enabled) drawPoints(layer.buffer, layer.count, layer.color, pointSize);
+    }
+    if (selectedRecord?.projected && matchesCategory(selectedRecord.categories) &&
+        [...selectedRecord.layerKeys].some(key => layers.some(layer => layer.key === key && layer.enabled))) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, selectedBuffer);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([selectedRecord.projected.x, selectedRecord.projected.y]),
+        gl.DYNAMIC_DRAW
+      );
+      drawPoints(selectedBuffer, 1, [0.2, 0.08, 0.36, 1], pointSize * 3);
+    }
+  }
+
+  function sourceCategories(record) {
+    const bptClass = String(record.bpt_class || '').trim().toUpperCase();
+    const categories = new Set();
+    if (record.IR_AGN_wedge || record.IR_AGN_line || record.Xray_AGN || bptClass === 'AGN') {
+      categories.add('agn');
+    }
+    if (bptClass === 'STARFORMING') categories.add('starforming');
+    if (bptClass === 'COMPOSITE') categories.add('composite');
+    if (bptClass === 'LINER') categories.add('liner');
+    return categories;
+  }
+
+  function matchesCategory(categories) {
+    return !activeCategory || categories.has(activeCategory);
+  }
+
+  function renderLayerToggles() {
+    const host = $('layer-toggles');
+    host.replaceChildren();
+    for (const layer of layers) {
+      const label = h('label', 'layer-toggle');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = layer.enabled;
+      checkbox.addEventListener('change', () => {
+        layer.enabled = checkbox.checked;
+        drawMap();
+        const visibleCount = layers
+          .filter(item => item.enabled)
+          .reduce((total, item) => total + item.count, 0);
+        status(visibleCount.toLocaleString() + ' sources visible across enabled catalog layers.');
+      });
+      const swatch = h('i');
+      swatch.style.background = layer.hexColor;
+      label.append(checkbox, swatch, document.createTextNode(layer.name));
+      host.append(label);
+    }
+  }
+
+  function updateLayerBuffers() {
+    for (const layer of layers) {
+      const filtered = [];
+      for (let point = 0; point < layer.pointCategories.length; point++) {
+        if (!matchesCategory(layer.pointCategories[point])) continue;
+        filtered.push(layer.allPositions[point * 2], layer.allPositions[point * 2 + 1]);
+      }
+      layer.count = filtered.length / 2;
+      gl.bindBuffer(gl.ARRAY_BUFFER, layer.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(filtered), gl.STATIC_DRAW);
+    }
+    drawMap();
+  }
+
+  function zoomAt(factor, x, y) {
+    const metrics = mapMetrics();
+    const nextZoom = Math.min(5000, Math.max(1, view.zoom * factor));
+    const worldX = (x - metrics.width / 2 - view.panX) / (metrics.fit * view.zoom);
+    const worldY = (metrics.height / 2 - view.panY - y) / (metrics.fit * view.zoom);
+    view.zoom = nextZoom;
+    view.panX = x - metrics.width / 2 - worldX * metrics.fit * view.zoom;
+    view.panY = metrics.height / 2 - y - worldY * metrics.fit * view.zoom;
+    drawGrid();
+    drawMap();
+    $('zoom-level').textContent = view.zoom === 1 ? 'Mollweide projection' : 'Zoom ' + view.zoom.toFixed(1) + '×';
+  }
+
+  function resetView() {
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    drawGrid();
+    drawMap();
+    $('zoom-level').textContent = 'Mollweide projection';
+  }
+
+  new ResizeObserver(resizeMap).observe($('sky'));
+  resizeMap();
+
+  /* ---------- selected-source info ---------- */
 
   const fmtRA = d => { const h = d / 15, H = Math.floor(h), M = Math.floor((h - H) * 60), S = ((h - H) * 60 - M) * 60;
     return String(H).padStart(2, '0') + ':' + String(M).padStart(2, '0') + ':' + S.toFixed(2).padStart(5, '0'); };
@@ -217,8 +388,238 @@
     return e;
   }
 
-  const SKIP = new Set(['name', 'RA', 'DEC', 'has_fit', 'spectral_fit_source',
+  const SKIP = new Set(['id', 'source_id', 'name', 'RA', 'DEC', 'has_fit', 'spectral_fit_source', 'bpt_class',
     ...['IR_AGN_wedge', 'IR_AGN_line', 'Xray_AGN']]);
+  let spectrumRequest = 0;
+
+  function showSpectrum(rec, host) {
+    const requestId = ++spectrumRequest;
+    host.className = 'spectrum-status';
+    host.textContent = 'Loading spectrum…';
+    fetch('/api/spectrum/' + rec.id, { cache: 'no-store' })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Spectrum request failed (' + response.status + ').');
+        return data;
+      })
+      .then(data => {
+        if (requestId !== spectrumRequest || !host.isConnected) return;
+        plotSpectrum(data, host);
+      })
+      .catch(error => {
+        if (requestId !== spectrumRequest || !host.isConnected) return;
+        host.className = 'spectrum-status err';
+        host.textContent = error.message;
+      });
+  }
+
+  function plotSpectrum(data, host) {
+    host.replaceChildren();
+    const section = h('section', 'spectrum-section');
+    const toolbar = h('div', 'spectrum-toolbar');
+    const observed = h('button', null, 'Observed frame');
+    const rest = h('button', null, 'Rest frame');
+    const zoomIn = h('button', null, 'Zoom in');
+    const zoomOut = h('button', null, 'Zoom out');
+    const reset = h('button', null, 'Reset zoom');
+    const statusLine = h('span', 'spectrum-status', 'Drag to pan; use the mouse wheel or buttons to zoom.');
+    const hasRedshift = data.z !== null && data.z !== undefined &&
+      Number.isFinite(Number(data.z)) && Number(data.z) > -1;
+    rest.disabled = !hasRedshift;
+    if (!hasRedshift) rest.title = 'A valid redshift is not available for this spectrum.';
+    toolbar.append(observed, rest, zoomIn, zoomOut, reset);
+    section.append(toolbar);
+
+    const legend = h('div', 'spectrum-series');
+    section.append(legend);
+    const canvas = h('canvas', 'spectrum-chart');
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Interactive spectrum plot. Drag to pan and use the mouse wheel to zoom.');
+    section.append(canvas, statusLine);
+    const note = h('p', 'spectrum-note',
+      'Component IDs: 0 = stellar continuum, 1 = NL, 2 = Outflow when present (otherwise Broad); when both are present, 3 = Broad.');
+    section.append(note);
+    host.append(section);
+
+    const colors = ['#5b2a9d', '#8a63bd', '#b18bd8', '#7046a8', '#c9b6f0'];
+    const series = [
+      { label: 'Observed flux', values: data.flux, color: '#49345f', visible: true },
+      { label: 'Total fit', values: data.model, color: '#7046a8', visible: true },
+      { label: 'Additive continuum', values: data.additive_continuum, color: '#b18bd8', visible: true },
+      ...(data.components || []).map((component, index) => ({
+        label: component.label || 'LOSVD ' + component.id,
+        values: component.values,
+        color: colors[index % colors.length],
+        visible: true
+      }))
+    ].filter(item => Array.isArray(item.values));
+    if (!series.length || !Array.isArray(data.wave) || !data.wave.length) {
+      statusLine.className = 'spectrum-status err';
+      statusLine.textContent = 'The spectrum file contains no plottable data.';
+      return;
+    }
+
+    for (const item of series) {
+      const label = h('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = item.visible;
+      checkbox.addEventListener('change', () => { item.visible = checkbox.checked; draw(); });
+      const swatch = h('span');
+      swatch.style.width = '10px';
+      swatch.style.height = '10px';
+      swatch.style.borderRadius = '50%';
+      swatch.style.background = item.color;
+      label.append(checkbox, swatch, document.createTextNode(item.label));
+      legend.append(label);
+    }
+
+    const ctx = canvas.getContext('2d');
+    const wave = data.wave.map(value => value === null ? null : Number(value));
+    let restFrame = false;
+    let xMin = 0, xMax = 1;
+    let plotBounds = null;
+    let dragging = null;
+    const scale = () => restFrame ? 1 / (1 + Number(data.z)) : 1;
+    const finiteWave = () => wave.filter(value => Number.isFinite(value)).map(value => value * scale());
+
+    function resetRange() {
+      const values = finiteWave();
+      xMin = Math.min(...values);
+      xMax = Math.max(...values);
+      if (xMin === xMax) { xMin -= 0.5; xMax += 0.5; }
+      draw();
+    }
+
+    function zoom(factor, anchor = (xMin + xMax) / 2) {
+      const left = (anchor - xMin) * factor;
+      const right = (xMax - anchor) * factor;
+      xMin = anchor - left;
+      xMax = anchor + right;
+      draw();
+    }
+
+    function draw() {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      const margin = { left: 58, right: 12, top: 12, bottom: 34 };
+      const width = rect.width - margin.left - margin.right;
+      const height = rect.height - margin.top - margin.bottom;
+      const visible = series.filter(item => item.visible);
+      let yMin = Infinity, yMax = -Infinity;
+      for (const item of visible) {
+        const count = Math.min(wave.length, item.values.length);
+        for (let index = 0; index < count; index++) {
+          const x = wave[index] === null ? NaN : wave[index] * scale();
+          const y = item.values[index] === null ? NaN : Number(item.values[index]);
+          if (x >= xMin && x <= xMax && Number.isFinite(y)) {
+            yMin = Math.min(yMin, y);
+            yMax = Math.max(yMax, y);
+          }
+        }
+      }
+      if (!Number.isFinite(yMin) || !Number.isFinite(yMax)) {
+        statusLine.textContent = 'No finite values are visible in the selected wavelength range.';
+        return;
+      }
+      if (yMin === yMax) { yMin -= 1; yMax += 1; }
+      const padding = (yMax - yMin) * 0.08;
+      yMin -= padding;
+      yMax += padding;
+      plotBounds = { left: margin.left, top: margin.top, width, height };
+      const px = value => margin.left + (value - xMin) / (xMax - xMin) * width;
+      const py = value => margin.top + (yMax - value) / (yMax - yMin) * height;
+
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.strokeStyle = '#e5deed';
+      ctx.fillStyle = '#70647d';
+      ctx.lineWidth = 1;
+      for (let tick = 0; tick <= 4; tick++) {
+        const x = xMin + (xMax - xMin) * tick / 4;
+        const y = yMin + (yMax - yMin) * tick / 4;
+        const xPixel = px(x), yPixel = py(y);
+        ctx.beginPath(); ctx.moveTo(xPixel, margin.top); ctx.lineTo(xPixel, margin.top + height); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(margin.left, yPixel); ctx.lineTo(margin.left + width, yPixel); ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.fillText(x.toFixed(xMax - xMin < 10 ? 2 : 0), xPixel, rect.height - 12);
+        ctx.textAlign = 'right';
+        ctx.fillText(y.toPrecision(4), margin.left - 7, yPixel + 4);
+      }
+      ctx.save();
+      ctx.translate(14, margin.top + height / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = 'center';
+      ctx.fillText('Flux', 0, 0);
+      ctx.restore();
+      ctx.textAlign = 'center';
+      ctx.fillText(restFrame ? 'Rest wavelength (Å)' : 'Observed wavelength (Å)', margin.left + width / 2, rect.height - 1);
+
+      for (const item of visible) {
+        ctx.beginPath();
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = item.label === 'Observed flux' ? 1 : 1.4;
+        let drawing = false;
+        const count = Math.min(wave.length, item.values.length);
+        for (let index = 0; index < count; index++) {
+          const x = wave[index] === null ? NaN : wave[index] * scale();
+          const y = item.values[index] === null ? NaN : Number(item.values[index]);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || x < xMin || x > xMax) {
+            drawing = false;
+            continue;
+          }
+          if (drawing) ctx.lineTo(px(x), py(y));
+          else { ctx.moveTo(px(x), py(y)); drawing = true; }
+        }
+        ctx.stroke();
+      }
+      statusLine.textContent = 'Drag to pan; use the mouse wheel or buttons to zoom.';
+    }
+
+    observed.setAttribute('aria-pressed', 'true');
+    rest.setAttribute('aria-pressed', 'false');
+    observed.onclick = () => {
+      restFrame = false;
+      observed.setAttribute('aria-pressed', 'true');
+      rest.setAttribute('aria-pressed', 'false');
+      resetRange();
+    };
+    rest.onclick = () => {
+      if (!hasRedshift) return;
+      restFrame = true;
+      observed.setAttribute('aria-pressed', 'false');
+      rest.setAttribute('aria-pressed', 'true');
+      resetRange();
+    };
+    zoomIn.onclick = () => zoom(0.7);
+    zoomOut.onclick = () => zoom(1.4);
+    reset.onclick = resetRange;
+    canvas.addEventListener('wheel', event => {
+      event.preventDefault();
+      const x = event.clientX - canvas.getBoundingClientRect().left;
+      const anchor = xMin + (x - (plotBounds?.left || 58)) / (plotBounds?.width || 1) * (xMax - xMin);
+      zoom(event.deltaY < 0 ? 0.8 : 1.25, Math.min(xMax, Math.max(xMin, anchor)));
+    }, { passive: false });
+    canvas.addEventListener('pointerdown', event => {
+      dragging = { x: event.clientX, min: xMin, max: xMax };
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener('pointermove', event => {
+      if (!dragging || !plotBounds) return;
+      const shift = (event.clientX - dragging.x) / plotBounds.width * (dragging.max - dragging.min);
+      xMin = dragging.min - shift;
+      xMax = dragging.max - shift;
+      draw();
+    });
+    canvas.addEventListener('pointerup', () => { dragging = null; });
+    canvas.addEventListener('pointercancel', () => { dragging = null; });
+    new ResizeObserver(draw).observe(canvas);
+    resetRange();
+  }
 
   function showInfo(rec) {
     const box = $('info');
@@ -226,13 +627,10 @@
 
     const head = h('div', 'head');
     head.append(h('div', 'title', rec.name));
-    const zoom = h('button', null, 'Zoom here');
-    zoom.onclick = () => zoomTo(rec.ra, rec.dec, (Number($('fov').value) || 60) / 3600);
-    head.append(zoom);
     const full = h('a', null, 'Full details');
-    full.href = '/source/id/' + rec.id;
+    full.href = sourceDetailsUrl(rec);
     full.target = '_top';          // open in the whole window, even when this viewer is embedded
-    full.style.color = '#8a71c6';
+    full.style.color = '#7046a8';
     head.append(full);
     box.append(head);
 
@@ -255,247 +653,214 @@
 
     for (const [k, v] of Object.entries(rec.extra)) row(k, v === null ? '' : String(v));
     box.append(dl);
+
   }
 
   /* ---------- data ---------- */
 
-  const byName = new Map();
-  const all = [];
-  const sourceIndexById = new Map();
-  let searchResultsLayer = null;
-  let pendingSearchResultIds = null;
-  let sourcesLoading = true;
-
   // Catalog flags used in the selected-source details.
   const FLAGS = {
-    IR_AGN_wedge: { label: 'IR AGN (Mateos+2012)', color: '#ff9f1c' },
-    IR_AGN_line:  { label: 'IR AGN (Assef+2013)',  color: '#2ec4b6' },
-    Xray_AGN:     { label: 'X-ray AGN',            color: '#ff4d6d' }
+    IR_AGN_wedge: { label: 'IR AGN (Mateos+2012)', color: '#a16bc4' },
+    IR_AGN_line:  { label: 'IR AGN (Assef+2013)',  color: '#7046a8' },
+    Xray_AGN:     { label: 'X-ray AGN',            color: '#5b2a9d' }
   };
-  function showSearchResults(ids) {
-    if (sourcesLoading) {
-      pendingSearchResultIds = ids;
-      return;
-    }
-
-    const sources = [];
-    for (const id of ids) {
-      const sourceIndex = sourceIndexById.get(id);
-      if (sourceIndex === undefined) continue;
-      const rec = all[sourceIndex];
-      sources.push(A.source(rec.ra, rec.dec, { id: sourceIndex }));
-    }
-
-    if (!searchResultsLayer) {
-      searchResultsLayer = A.catalog({
-        name: 'Search matches', sourceSize: 11, color: '#00e5ff',
-        shape: 'circle', onClick: onSourceClick
-      });
-      aladin.addCatalog(searchResultsLayer);
-    }
-    searchResultsLayer.removeAll();
-    if (sources.length) searchResultsLayer.addSources(sources);
-    status(sources.length
-      ? 'Highlighted ' + sources.length.toLocaleString() + ' matching sources on the skyviewer.'
-      : 'No active search results to highlight.');
-  }
-
-  if (signedIn) {
-    const form = $('map-search-form');
-    const category = $('map-category');
-    const agnMethods = $('map-agn-methods');
-    const coordinates = [...form.querySelectorAll('[name="ra"], [name="dec"]')];
-    const radius = form.querySelector('[name="radius_arcsec"]');
-
-    const updateAgnMethods = () => {
-      agnMethods.hidden = category.value !== 'agn';
-      if (agnMethods.hidden) {
-        agnMethods.querySelectorAll('input[type="checkbox"]').forEach(input => { input.checked = false; });
-      }
-    };
-    const updateRadius = () => {
-      radius.disabled = !(coordinates[0].value.trim() && coordinates[1].value.trim());
-    };
-    category.addEventListener('change', updateAgnMethods);
-    coordinates.forEach(input => input.addEventListener('input', updateRadius));
-    updateAgnMethods();
-    updateRadius();
-
-    form.addEventListener('reset', () => {
-      requestAnimationFrame(() => {
-        updateAgnMethods();
-        updateRadius();
-        $('search-status').textContent = '';
-        showSearchResults([]);
-      });
-    });
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      const params = new URLSearchParams(new FormData(form));
-      params.set('embedded', '1');
-      params.set('format', 'json');
-      const searchStatus = $('search-status');
-      searchStatus.className = '';
-      searchStatus.textContent = 'Searching catalog…';
-      form.querySelector('[type="submit"]').disabled = true;
-      try {
-        const response = await fetch('/sources?' + params.toString(), {
-          headers: { Accept: 'application/json' },
-          cache: 'no-store'
-        });
-        if (!response.ok) throw new Error('Search failed (' + response.status + ').');
-        if (!response.headers.get('content-type')?.includes('application/json')) {
-          throw new Error('Sign in to search the catalog.');
-        }
-        const result = await response.json();
-        if (result.error) {
-          searchStatus.className = 'err';
-          searchStatus.textContent = result.error;
-          showSearchResults([]);
-          return;
-        }
-        showSearchResults(result.ids);
-        searchStatus.textContent = result.total.toLocaleString() + ' matching sources highlighted.';
-      } catch (error) {
-        searchStatus.className = 'err';
-        searchStatus.textContent = error.message;
-      } finally {
-        form.querySelector('[type="submit"]').disabled = false;
-      }
-    });
-  }
-
-  // clicking a marker fills the panel under the map instead of opening Aladin's popup
-  function onSourceClick(src) {
-    const d = (src && src.data) || {};
-    const rec = all[Number(d.id)];
+  function selectSource(rec) {
     if (!rec) return;
+    selectedRecord = rec;
+    drawMap();
     if (!signedIn) {
-      window.top.location.href = '/source/id/' + rec.id;
+      window.top.location.href = sourceDetailsUrl(rec);
       return;
     }
     showInfo(rec);
   }
 
-  let pendingSearch = new URLSearchParams(location.search).get('q');
-  if (pendingSearch) $('find').value = pendingSearch;
-  $('whole').onclick = () => zoomTo(0, 0, 360);
-  $('find').addEventListener('change', e => search(e.target.value));
-  $('find').addEventListener('keydown', e => { if (e.key === 'Enter') search(e.target.value); });
+  $('whole').onclick = resetView;
+  $('zoom-in').onclick = () => {
+    const rect = mapCanvas.getBoundingClientRect();
+    zoomAt(1.6, rect.width / 2, rect.height / 2);
+  };
+  $('zoom-out').onclick = () => {
+    const rect = mapCanvas.getBoundingClientRect();
+    zoomAt(1 / 1.6, rect.width / 2, rect.height / 2);
+  };
+  $('map-category').addEventListener('change', event => {
+    activeCategory = event.target.value;
+    updateLayerBuffers();
+    const visibleCount = layers
+      .filter(layer => layer.enabled)
+      .reduce((total, layer) => total + layer.count, 0);
+    status(visibleCount.toLocaleString() + ' matching sources visible across enabled catalog layers.');
+  });
+  mapCanvas.addEventListener('wheel', event => {
+    event.preventDefault();
+    const rect = mapCanvas.getBoundingClientRect();
+    zoomAt(event.deltaY < 0 ? 1.2 : 1 / 1.2, event.clientX - rect.left, event.clientY - rect.top);
+  }, { passive: false });
+  mapCanvas.addEventListener('pointerdown', event => {
+    dragStart = {
+      x: event.clientX,
+      y: event.clientY,
+      panX: view.panX,
+      panY: view.panY,
+      moved: false
+    };
+    mapCanvas.setPointerCapture(event.pointerId);
+  });
+  mapCanvas.addEventListener('pointermove', event => {
+    if (!dragStart) return;
+    const dx = event.clientX - dragStart.x;
+    const dy = event.clientY - dragStart.y;
+    if (Math.hypot(dx, dy) > 3) dragStart.moved = true;
+    if (!dragStart.moved) return;
+    view.panX = dragStart.panX + dx;
+    view.panY = dragStart.panY - dy;
+    drawGrid();
+    drawMap();
+  });
+  mapCanvas.addEventListener('pointerup', event => {
+    if (!dragStart) return;
+    const wasClick = !dragStart.moved;
+    dragStart = null;
+    if (!wasClick) return;
+    const rect = mapCanvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const metrics = mapMetrics();
+    let nearest = null;
+    let nearestDistance = 100;
+    for (const record of all) {
+      if (!matchesCategory(record.categories) ||
+          ![...record.layerKeys].some(key => layers.some(layer => layer.key === key && layer.enabled))) {
+        continue;
+      }
+      const point = screenPoint(record.projected, metrics);
+      const distance = (point.x - x) ** 2 + (point.y - y) ** 2;
+      if (distance < nearestDistance) {
+        nearest = record;
+        nearestDistance = distance;
+      }
+    }
+    if (nearest) selectSource(nearest);
+  });
+  mapCanvas.addEventListener('pointercancel', () => { dragStart = null; });
 
   try {
-    const res = await fetch('/api/data', { cache: 'no-store' });
+    const catalog = homepageCatalog ? 'homepage' : masterCatalog ? 'master' : 'default';
+    const dataUrl = '/api/data?catalog=' + catalog;
+    const res = await fetch(dataUrl, { cache: 'no-store' });
     if (!res.ok) throw new Error('Server returned ' + res.status);
-    const rows = await res.json();
-    console.log('rows from /api/data:', rows.length, rows[0]);
-
-    const base = A.catalog({ name: 'CSC AGN', sourceSize: 4, color: '#8A71C6', shape: 'circle', onClick: onSourceClick });
-    aladin.addCatalog(base);
-
+    const data = await res.json();
+    const preparedRows = homepageCatalog ? data.prepared : null;
+    const catalogLayers = homepageCatalog
+      ? [
+          { key: 'master', name: 'All eCSC sources', hexColor: '#5b2a9d', rows: data.master },
+          { key: 'prepared', name: 'eCSC sources with crossmatches ', hexColor: '#8A71C6', rows: data.prepared },
+          {
+            key: 'spectral',
+            name: 'eCSC sources with spectral fits',
+            hexColor: '#b18bd8',
+            rows: []
+          }
+        ]
+      : [{
+          key: masterCatalog ? 'master' : 'prepared',
+          name: masterCatalog ? 'Master-level sources' : 'eCSC',
+          hexColor: masterCatalog ? '#5b2a9d' : '#8A71C6',
+          rows: data
+        }];
+    const preparedById = new Map((preparedRows || []).map(row => [row.id, row]));
+    const spectralIds = new Set(homepageCatalog ? data.spectral_ids : []);
+    if (homepageCatalog) {
+      catalogLayers[2].rows = data.prepared.filter(row => spectralIds.has(row.id));
+    }
+    const totalSources = catalogLayers.reduce((total, layer) => total + layer.rows.length, 0);
     const chunkSize = 5000;
     let plotted = 0;
-    for (let start = 0; start < rows.length; start += chunkSize) {
-      const baseSources = [];
-      for (const r of rows.slice(start, start + chunkSize)) {
-        if (r.RA == null || r.DEC == null || (signedIn && r.name == null)) continue;
-        const id = all.length;
-        const info = { id };
+    const recordsByKey = new Map();
 
-        baseSources.push(A.source(r.RA, r.DEC, info));
-        const rec = { id: r.id, ra: r.RA, dec: r.DEC };
-        if (signedIn) {
-          const set = Object.keys(FLAGS).filter(k => r[k]);
-          const extra = {};
-          for (const [k, v] of Object.entries(r)) if (!SKIP.has(k)) extra[k] = v;
-          Object.assign(rec, {
-            name: r.name,
-            has_fit: !!r.has_fit,
-            spectral_fit_source: r.spectral_fit_source,
-            flags: set.map(k => FLAGS[k].label),
-            flagKeys: set,
-            extra
-          });
+    for (const layer of catalogLayers) {
+      const positions = new Float32Array(layer.rows.length * 2);
+      const pointCategories = [];
+      let pointCount = 0;
+      for (let start = 0; start < layer.rows.length; start += chunkSize) {
+        const previousCount = pointCount;
+        for (const r of layer.rows.slice(start, start + chunkSize)) {
+          if (r.RA == null || r.DEC == null || (signedIn && r.name == null)) continue;
+          const projected = mollweide(Number(r.RA), Number(r.DEC));
+          if (!projected) continue;
+          const prepared = layer.key === 'master' ? preparedById.get(r.source_id) : r;
+          const sourceData = prepared || r;
+          const sourceId = prepared?.id ?? r.id;
+          const recordKey = prepared ? 'source:' + sourceId : layer.key + ':' + r.id;
+          const detailsUrl = prepared
+            ? '/source/id/' + prepared.id
+            : '/source/master/' + r.id;
+          let rec = recordsByKey.get(recordKey);
+          if (!rec) {
+            rec = {
+              id: sourceId,
+              source_id: prepared?.id ?? r.source_id ?? null,
+              detailsUrl,
+              ra: Number(r.RA),
+              dec: Number(r.DEC),
+              projected,
+              name: r.name ?? prepared?.name,
+              has_fit: !!(r.has_fit ?? prepared?.has_fit),
+              spectral_fit_source: r.spectral_fit_source ?? prepared?.spectral_fit_source,
+              categories: sourceCategories(sourceData),
+              layerKeys: new Set()
+            };
+            if (signedIn) {
+              const set = Object.keys(FLAGS).filter(key => sourceData[key]);
+              const extra = {};
+              for (const [key, value] of Object.entries(sourceData)) {
+                if (!SKIP.has(key) && !['source_id', 'detailsUrl'].includes(key)) extra[key] = value;
+              }
+              Object.assign(rec, {
+                flags: set.map(key => FLAGS[key].label),
+                flagKeys: set,
+                extra
+              });
+            }
+            recordsByKey.set(recordKey, rec);
+          } else {
+            for (const category of sourceCategories(sourceData)) rec.categories.add(category);
+          }
+          rec.layerKeys.add(layer.key);
+          positions[pointCount * 2] = projected.x;
+          positions[pointCount * 2 + 1] = projected.y;
+          pointCategories.push(sourceCategories(sourceData));
+          pointCount++;
         }
-        sourceIndexById.set(r.id, all.length);
-        all.push(rec);
-        if (r.name) {
-          const key = r.name.toLowerCase();
-          if (!byName.has(key)) byName.set(key, rec);
-        }
+        plotted += pointCount - previousCount;
+        status('Loading ' + plotted.toLocaleString() + ' of ' + totalSources.toLocaleString() + ' source positions…');
+        await new Promise(resolve => setTimeout(resolve, 0));
       }
-
-      base.addSources(baseSources);
-      plotted += baseSources.length;
-      status('Plotting ' + plotted.toLocaleString() + ' of ' + rows.length.toLocaleString() + ' sources…');
-      aladin.view?.requestRedraw?.();
-      await new Promise(resolve => requestAnimationFrame(resolve));
+      layer.allPositions = positions.subarray(0, pointCount * 2);
+      layer.pointCategories = pointCategories;
+      layer.count = pointCount;
+      layer.enabled = true;
+      layer.buffer = gl.createBuffer();
+      if (!layer.buffer) throw new Error('Could not allocate a source position buffer.');
+      layer.color = [
+        parseInt(layer.hexColor.slice(1, 3), 16) / 255,
+        parseInt(layer.hexColor.slice(3, 5), 16) / 255,
+        parseInt(layer.hexColor.slice(5, 7), 16) / 255,
+        0.75
+      ];
+      layers.push(layer);
     }
 
-    if (signedIn) {
-      const dl = $('names');
-      for (const s of byName.values()) {
-        if (dl.childElementCount >= 5000) break;
-        const o = document.createElement('option'); o.value = s.name; dl.appendChild(o);
-      }
-    }
-    console.log('sources added:', plotted);
-    sourcesLoading = false;
-    status('Plotted ' + plotted.toLocaleString() + ' sources.');
-    if (pendingSearchResultIds !== null) {
-      const ids = pendingSearchResultIds;
-      pendingSearchResultIds = null;
-      showSearchResults(ids);
-    }
-    if (pendingSearch) {
-      const query = pendingSearch;
-      pendingSearch = null;
-      search(query);
-    }
+    all = [...recordsByKey.values()];
+    renderLayerToggles();
+    updateLayerBuffers();
+    const visibleCount = layers.reduce((total, layer) => total + layer.count, 0);
+    status('Plotted ' + visibleCount.toLocaleString() + ' sources across ' + catalogLayers.length + ' catalog layers.');
   } catch (e) {
     console.error(e);
-    sourcesLoading = false;
-    status('Could not load /api/data: ' + e.message, true);
+    status('Could not load source positions: ' + e.message, true);
   }
-
-  /* ---------- search ---------- */
-
-  function search(query) {
-    query = query.trim();
-    if (!query) return;
-    if (sourcesLoading) {
-      pendingSearch = query;
-      status('Search queued until source loading finishes.');
-      return;
-    }
-    const fov = (Number($('fov').value) || 60) / 3600;   // arcsec -> degrees for Aladin
-
-    // 1. exact name match
-    const named = byName.get(query.toLowerCase());
-    if (named) {
-      showInfo(named);
-      zoomTo(named.ra, named.dec, fov);
-      status(named.name + ' at RA ' + named.ra.toFixed(5) + ', Dec ' + named.dec.toFixed(5) + (named.flags.length ? '. Flags: ' + named.flags.join(', ') : '') + '.');
-      return;
-    }
-
-    // 2. coordinates
-    const c = parseCoords(query);
-    if (c) {
-      zoomTo(c.ra, c.dec, fov);
-      let best = null, bestSep = Infinity;
-      for (const s of all) {
-        const d = separationDeg(c.ra, c.dec, s.ra, s.dec);
-        if (d < bestSep) { bestSep = d; best = s; }
-      }
-      const where = 'RA ' + c.ra.toFixed(5) + ', Dec ' + c.dec.toFixed(5);
-      status(best ? where + (signedIn ? '. Nearest source: ' + best.name + ' (' + fmtSep(bestSep) + ' away).' : '. Nearest source is ' + fmtSep(bestSep) + ' away; sign in to view its details.') : where + '.');
-      return;
-    }
-
-    status('No source called "' + query + '", and it is not a recognised coordinate pair.', true);
-  }
-
-  if (pendingSearch) search(pendingSearch);
 </script>
 </body>
 </html>
