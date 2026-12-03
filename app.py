@@ -310,6 +310,53 @@ def _has_catalog_value(value):
     return bool(value)
 
 
+def _catalog_values_present(values):
+    array = np.ma.asarray(values)
+    data = np.asarray(array.data if np.ma.isMaskedArray(array) else array)
+    present = ~np.ma.getmaskarray(array)
+    if data.dtype.kind in "biufc":
+        numeric = data.astype(float, copy=False)
+        return present & np.isfinite(numeric) & (numeric != 0) & (numeric != -99)
+    if data.dtype.kind in "SU":
+        strings = np.char.lower(np.char.strip(data.astype("U")))
+        missing = np.isin(strings, ("", "0", "-99", "nan", "none", "null", "--"))
+        try:
+            numeric = strings.astype(float)
+        except ValueError:
+            return present & ~missing
+        return present & np.isfinite(numeric) & (numeric != 0) & (numeric != -99)
+    return present & np.fromiter(
+        (_has_catalog_value(value) for value in data),
+        dtype=bool,
+        count=data.size,
+    )
+
+
+def _catalog_match_arrays(data, lookup):
+    row_count = len(data)
+    matches = {}
+    for catalog, candidate_names in CATALOG_MATCH_COLUMNS.items():
+        found = np.zeros(row_count, dtype=bool)
+        for name in candidate_names:
+            column = lookup.get(name.lower())
+            if column is not None:
+                found |= _catalog_values_present(data[column])
+        matches[catalog] = found
+
+    redshift_column = lookup.get("rec_z")
+    if redshift_column is None:
+        matches["spectroscopic_redshift"] = np.zeros(row_count, dtype=bool)
+    else:
+        values = np.ma.asarray(data[redshift_column])
+        numeric = np.asarray(values.filled(np.nan), dtype=float)
+        matches["spectroscopic_redshift"] = (
+            ~np.ma.getmaskarray(values)
+            & np.isfinite(numeric)
+            & (numeric != -99)
+        )
+    return matches
+
+
 def catalog_match_flags(row, lookup):
     flags = {}
     for catalog, candidate_names in CATALOG_MATCH_COLUMNS.items():
@@ -435,6 +482,7 @@ def read_data():
             if key in {name.lower() for names in CATALOG_MATCH_COLUMNS.values() for name in names}
             or key == "rec_z"
         }
+        catalog_matches = _catalog_match_arrays(data, match_lookup) if signed_in else {}
         spectral_fit_names = get_spectral_fit_names() if signed_in else frozenset()
 
         for source_id, (ra_value, dec_value) in enumerate(zip(data[ra_col], data[dec_col])):
@@ -448,7 +496,10 @@ def read_data():
                 record["has_fit"], record["spectral_fit_source"] = fit[:2]
                 record["has_spectral_fit_catalog"] = record["name"].lower() in spectral_fit_names
                 record["bpt_class"] = fit[2]
-                record["catalog_matches"] = catalog_match_flags(data[source_id], match_lookup)
+                record["catalog_matches"] = {
+                    catalog: bool(values[source_id])
+                    for catalog, values in catalog_matches.items()
+                }
                 for label, col in extra_cols:
                     record[label] = jsonable(data[col][source_id])
                 for flag, col in flag_cols.items():
@@ -514,17 +565,7 @@ def read_master_source_data():
             for source_id, _name, ra, dec in master_sources
         ]
 
-    table, index = get_table()
-    lookup = {name.lower(): name for name in table.colnames}
-    flag_cols = {flag: lookup.get(flag.lower()) for flag in FLAGS}
-    fit_sources = get_fit_sources()
-    spectral_fit_names = get_spectral_fit_names()
-    match_column_names = {
-        name.lower()
-        for names in CATALOG_MATCH_COLUMNS.values()
-        for name in names
-    } | {"rec_z"}
-    match_lookup = {key: value for key, value in lookup.items() if key in match_column_names}
+    _, index = get_table()
     records = []
     for master_id, name, ra, dec in master_sources:
         source_id = index.get(name.lower())
@@ -532,35 +573,11 @@ def read_master_source_data():
             "id": master_id,
             "RA": ra,
             "DEC": dec,
-            "name": name,
-            "source_id": source_id,
-            "has_fit": False,
-            "has_spectral_fit_catalog": name.lower() in spectral_fit_names,
-            "spectral_fit_source": None,
-            "bpt_class": None,
         }
-        fit = fit_sources.get(name)
-        if fit:
-            record["has_fit"], record["spectral_fit_source"] = fit[:2]
-            record["bpt_class"] = fit[2]
-        for flag, column in flag_cols.items():
-            record[flag] = (
-                to_bool(table[column][source_id])
-                if column is not None and source_id is not None
-                else False
-            )
-        for column in EXTRA_COLUMNS:
-            table_column = lookup.get(column.lower())
-            if table_column is not None and source_id is not None:
-                record[column] = jsonable(table[table_column][source_id])
-        record["catalog_matches"] = (
-            catalog_match_flags(table[source_id], match_lookup)
-            if source_id is not None
-            else {
-                **{catalog: False for catalog in CATALOG_MATCH_COLUMNS},
-                "spectroscopic_redshift": False,
-            }
-        )
+        if source_id is None:
+            record["name"] = name
+        else:
+            record["source_id"] = source_id
         records.append(record)
     return records
 
@@ -984,19 +1001,12 @@ def get_catalog_match_values(table, catalog):
         _catalog_match_cache.update(mtime=mtime, matches={})
     if catalog not in _catalog_match_cache["matches"]:
         lookup = {column.lower(): column for column in table.colnames}
-        columns = [
-            lookup[name.lower()]
-            for name in CATALOG_MATCH_COLUMNS[catalog]
-            if name.lower() in lookup
-        ]
-        _catalog_match_cache["matches"][catalog] = np.fromiter(
-            (
-                any(_has_catalog_value(row[column]) for column in columns)
-                for row in table
-            ),
-            dtype=bool,
-            count=len(table),
-        )
+        matches = np.zeros(len(table), dtype=bool)
+        for name in CATALOG_MATCH_COLUMNS[catalog]:
+            column = lookup.get(name.lower())
+            if column is not None:
+                matches |= _catalog_values_present(table[column])
+        _catalog_match_cache["matches"][catalog] = matches
     return _catalog_match_cache["matches"][catalog]
 
 
