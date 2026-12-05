@@ -1,0 +1,115 @@
+{% extends "index.html" %}
+{% block title %}{{ page_title }} | enhanced CSC{% endblock %}
+
+{% block content %}
+<style>
+  .info-table {
+    border-collapse: collapse;
+    border: 2px solid #888;      /* outer border */
+    margin: 1.5em auto;          /* auto left/right margins center the table */
+    width: auto;                 /* shrink to content so centering is visible */
+    min-width: 400px;
+    max-width: 800px;
+  }
+  .info-table th,
+  .info-table td {
+    border: 1px solid #888;      /* lines between cells */
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .info-table th {
+    background: rgba(128, 128, 128, 0.2);
+  }
+</style>
+<main>
+  <h1>{{ page_title }}</h1>
+  <h2> About </h2>
+  <p>
+  The enhanced <em>Chandra</em> Source Catalog (eCSC) is a multiwavelength containing 176,500 sources, built from the <em>Chandra</em> Source Catalog (CSC). 
+  All sources in the eCSC are extragalactic ($|b| > 10^\circ$) and were originally detected with a signal-to-noise ratio > 3 in at least one of the X-ray energy bands 
+  of the stacked observations present in the CSC (see the additional cuts we made <a href= "/behind_the_scenes/processing">here</a>). 
+</p>
+<p>
+Using <code>NWAY</code>, a Bayesian-based cross-matching algorithm 
+(see <a href = "https://scixplorer.org/abs/2018MNRAS.473.4937S/abstract?fromADS=true&ads_compat=1">Salvato et al. 2018</a> and <a href = "https://ascl.net/2102.014"> Buchner et al. 2021</a>), 
+the eCSC was then matched with 3 optical catalogs (<a href="https://arxiv.org/abs/2607.26149">SDSS</a>, <a href="https://arxiv.org/abs/2503.14745">DESI</a>, and <a href = "https://scixplorer.org/abs/2020ApJS..251....7F/abstract?fromADS=true&ads_compat=1">Pan-STARRS</a>), 
+1 infrared catalog (<a href = "https://scixplorer.org/abs/2013wise.rept....1C/abstract?fromADS=true&ads_compat=1">AllWISE</a>), and 2 multiwavelength catalogs (<a href = "https://scixplorer.org/abs/2026arXiv260904322P/abstract?fromADS=true&ads_compat=1">AGN-DB</a> and <a href = "https://www.legacysurvey.org/dr11/description/">Legacy Survey</a>).
+We are currently working to add SPHEREx! You can learn about the nitty-gritty of the matching process <a href= "/behind_the_scenes/processing">here</a>.
+</p>
+
+<p> 
+    We then determine the best possible redshift estimate for each source in the eCSC using the spectroscopic information 
+    from SDSS, DESI, and AGN-DB. For AGN-DB sources with photometric redshifts only, we retrieve and analyze their SPHEREx spectra. 
+    Additionally, we retrieve SPHEREx spectra for sources we determine to have unreliable SDSS or DESI spectra based on our 
+    visual inspection.  
+</p>
+<p>
+    Ultimately, we recover 40,193 eCSC sources with reported redshifts. You can learn more about our redshift determination process <a href= "/behind_the_scenes/processing">here</a>.
+</p>
+<p> 
+    Then, for all sources with SDSS or DESI spectra (35,341 sources), we fit each spectrum by minimizing the $\chi^2$ between the 
+    observed spectrum and a parametric model using the <code>MPFIT</code> nonlinear least-squares fitting function in IDL 
+    (<a href = "https://arxiv.org/abs/0902.2850">Markwardt 2009</a>). We apply a stellar continuum to all sources with $z < 0.7$, following 
+        the <code>NBURSTS</code> full spectrum fitting technique (<a href = " https://arxiv.org/abs/0709.3047">Chilingarian 2007a</b>, <a href = "https://academic.oup.com/mnras/article-lookup/doi/10.1111/j.1365-2966.2007.11549.x">b</a>). 
+</p>
+<table class="info-table">
+  <thead>
+    <tr>
+      <th>Wavelength</th>
+      <th>Catalog</th>
+      <th>Number of Counterparts</th>
+      <th>Sources with Redshifts</th>
+    </tr>
+  </thead>
+  <tbody>
+    <!-- Optical: spans 4 rows -->
+    <tr>
+      <td rowspan="3">Optical</td>
+      <td>SDSS</td>
+      <td>24,708</td>
+      <td>15,309</td>
+    </tr>
+    <tr>
+      <td>DESI</td>
+      <td>20,241</td>
+      <td>19,849</td>
+    </tr>
+
+    <tr>
+      <td>Pan-STARRS</td>
+      <td>119,690</td>
+      <td>--</td>
+    </tr>
+
+    <!-- Infrared: spans 1 row -->
+    <tr>
+      <td rowspan="2">Infrared</td>
+      <td>AllWISE</td>
+      <td>89,693</td>
+      <td>--</td>
+    </tr>
+    <tr>
+        <td>SPHEREx</td>
+        <td>--</td>
+        <td>183</td>
+    </tr>
+
+    <!-- Multiwavelength: spans 1 row -->
+    <tr>
+      <td rowspan="2">Multiwavelength</td>
+      <td>AGN-DB</td>
+      <td>???</td>
+      <td>5,035</td>
+    </tr>
+    <tr>
+      <td>Legacy Survey</td>
+      <td>131,755</td>
+      <td>--</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2> Accessing our catalog </h2>
+</main>
+{% endblock %}

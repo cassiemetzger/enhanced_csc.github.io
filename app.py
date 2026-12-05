@@ -107,7 +107,7 @@ EXTRA_COLUMNS = []
 FLAG_INFO = {
     "IR_AGN_wedge": ("IR AGN (Mateos+2012)", "#d94848"),
     "IR_AGN_line": ("IR AGN (Assef+2013)", "#d94848"),
-    "Xray_AGN": ("X-ray AGN", "#2878d0"),
+    "Xray_AGN": ("X-ray AGN (Fabianno+1989)", "#2878d0"),
 }
 OPTICAL_AGN_FLAG = ("Optical AGN (Baldwin+1981)", "#27965a")
 
@@ -278,10 +278,11 @@ DETECTED_CATALOGS = {
         ("sdss", "SDSS"),
         ("desi", "DESI"),
         ("panstarrs", "Pan-STARRS"),
-        ("legacy", "Legacy Survey"),
+        
     ),
     "ir": (("wise", "WISE"),),
-    "multiwavelength": (("agndb", "AGN-DB"),),
+    "multiwavelength": (("agndb", "AGN-DB"),("legacy", "Legacy Survey"),),
+    
 }
 OPTICAL_PHOTOMETRY_CATALOGS = DETECTED_CATALOGS["optical"]
 INFRARED_PHOTOMETRY_CATALOGS = (
@@ -450,10 +451,12 @@ def get_spectral_information(source_name):
 def get_spectral_fit_names():
     return get_spectral_fit_availability()[0]
 
+PUBLIC_FLAGS = {"IR_AGN_wedge", "IR_AGN_line", "Xray_AGN"}
+
 
 def read_data():
     signed_in = "ecsc_uid" in session
-    fit_sources = get_fit_sources() if signed_in else {}
+    fit_sources = get_fit_sources()
     records = []
     with fits.open(DATA_FILE, memmap=True) as hdul:
         data = hdul[1].data
@@ -482,31 +485,35 @@ def read_data():
             if key in {name.lower() for names in CATALOG_MATCH_COLUMNS.values() for name in names}
             or key == "rec_z"
         }
-        catalog_matches = _catalog_match_arrays(data, match_lookup) if signed_in else {}
-        spectral_fit_names = get_spectral_fit_names() if signed_in else frozenset()
+        catalog_matches = _catalog_match_arrays(data, match_lookup)
+        spectral_fit_names = get_spectral_fit_names()
 
         for source_id, (ra_value, dec_value) in enumerate(zip(data[ra_col], data[dec_col])):
             ra, dec = float(ra_value), float(dec_value)
             if not (math.isfinite(ra) and math.isfinite(dec)):
                 continue
             record = {"id": source_id, "RA": ra, "DEC": dec}
+            name = clean_name(data[name_col][source_id])
+            fit = fit_sources.get(name, (False, None, None, False, None))
+            record["bpt_class"] = fit[2]
+            record["has_spectral_fit_catalog"] = name.lower() in spectral_fit_names
+            record["catalog_matches"] = {
+                catalog: bool(values[source_id])
+                for catalog, values in catalog_matches.items()
+            }
+            for flag in PUBLIC_FLAGS:
+                col = flag_cols.get(flag)
+                record[flag] = to_bool(data[col][source_id]) if col else False
             if signed_in:
-                record["name"] = clean_name(data[name_col][source_id])
-                fit = fit_sources.get(record["name"], (False, None, None, False, None))
+                record["name"] = name
                 record["has_fit"], record["spectral_fit_source"] = fit[:2]
-                record["has_spectral_fit_catalog"] = record["name"].lower() in spectral_fit_names
-                record["bpt_class"] = fit[2]
-                record["catalog_matches"] = {
-                    catalog: bool(values[source_id])
-                    for catalog, values in catalog_matches.items()
-                }
                 for label, col in extra_cols:
                     record[label] = jsonable(data[col][source_id])
                 for flag, col in flag_cols.items():
-                    record[flag] = to_bool(data[col][source_id]) if col else False
+                    if flag not in PUBLIC_FLAGS:
+                        record[flag] = to_bool(data[col][source_id]) if col else False
             records.append(record)
     return records
-
 
 def _master_coordinate(value, right_ascension):
     parts = value.strip().split()
@@ -555,29 +562,18 @@ def get_master_sources():
         )
     return _read_master_sources(MASTER_SOURCES_FILE.stat().st_mtime_ns)
 
-
 def read_master_source_data():
     signed_in = "ecsc_uid" in session
     master_sources = get_master_sources()
-    if not signed_in:
-        return [
-            {"id": source_id, "RA": ra, "DEC": dec}
-            for source_id, _name, ra, dec in master_sources
-        ]
-
     _, index = get_table()
     records = []
     for master_id, name, ra, dec in master_sources:
         source_id = index.get(name.lower())
-        record = {
-            "id": master_id,
-            "RA": ra,
-            "DEC": dec,
-        }
-        if source_id is None:
-            record["name"] = name
-        else:
+        record = {"id": master_id, "RA": ra, "DEC": dec}
+        if source_id is not None:
             record["source_id"] = source_id
+        elif signed_in:
+            record["name"] = name
         records.append(record)
     return records
 
@@ -602,7 +598,15 @@ def login_required(view):
         return view(*args, **kwargs)
     return wrapped
 
+def _safe_back(url):
+    # Only allow local links back to the search page (blocks external or odd URLs)
+    if url and url.startswith("/sources") and "//" not in url and "\\" not in url:
+        return url
+    return None
 
+@app.context_processor
+def inject_back_url():
+    return {"back_url": _safe_back(request.args.get("back"))}
 # ---------- single-source pages ----------
 
 _cache = {
@@ -1279,17 +1283,18 @@ def render_source_row(table, row, source_id):
     if spectrum_file_available:
         spectrum_message = ""
     elif source_id is None:
-        spectrum_message = "No fitted spectrum is linked to this master-level source."
+        spectrum_message = "We have no SDSS or DESI spectrum for this source."
     elif not SPECTRAL_FITS_FILE.is_file():
-        spectrum_message = "eCSC_spectral_information.fits is not available on this server."
+        spectrum_message = "Unable to access spectral information on this server"
     elif spectral_record is None:
-        spectrum_message = "This source is not listed in eCSC_spectral_information.fits."
+        spectrum_message = "We have no SDSS or DESI spectrum for this source."
     elif spectrum_filename is None:
-        spectrum_message = "No NBURSTS spectrum is listed for this source."
+        spectrum_message = "A spectrum exists, but we were unable to fit it."
     else:
         spectrum_message = (
-            "The spectral catalog lists a spectrum file, but that file is not available "
-            "on this server."
+            f"The spectral catalog lists {spectrum_filename}, but that file is not "
+            "available on this server. Install it in the configured NBURSTS spectra "
+            "directory (ECSC_NBURSTS_SPECTRA_DIR)."
         )
     spectrum_diagnostics = [
         ("Narrow-line component", "Yes" if narrow_present else "No"),
@@ -1359,7 +1364,6 @@ def render_source_row(table, row, source_id):
 
 
 @app.route("/source/<path:name>")
-@login_required
 def source(name):
     table, index = get_table()
     i = index.get(name.strip().lower())
@@ -1369,7 +1373,6 @@ def source(name):
 
 
 @app.route("/source/id/<int:source_id>")
-@login_required
 def source_by_id(source_id):
     table, _ = get_table()
     if source_id < 0 or source_id >= len(table):
@@ -1378,7 +1381,6 @@ def source_by_id(source_id):
 
 
 @app.route("/source/master/<int:master_id>")
-@login_required
 def source_by_master_id(master_id):
     master_sources = get_master_sources()
     if master_id < 0 or master_id >= len(master_sources):
@@ -1411,7 +1413,6 @@ def source_by_master_id(master_id):
 
 
 @app.route("/api/spectrum/<int:source_id>")
-@login_required
 def api_source_spectrum(source_id):
     table, _ = get_table()
     if source_id < 0 or source_id >= len(table):
@@ -1426,7 +1427,13 @@ def api_source_spectrum(source_id):
         return jsonify(error="No NBURSTS spectrum is available for this source."), 404
     spectrum_path = _nbursts_spectrum_path(spectrum_filename)
     if spectrum_path is None:
-        return jsonify(error="The NBURSTS spectrum file is not available on this server."), 404
+        return jsonify(
+            error=(
+                f"The NBURSTS spectrum file {spectrum_filename} is not available on "
+                "this server. Install it in the configured NBURSTS spectra directory "
+                "(ECSC_NBURSTS_SPECTRA_DIR)."
+            )
+        ), 404
     return jsonify(_load_nbursts_spectrum(
         spectrum_path, source_name, _fit_component_labels(source_name)
     ))
@@ -1900,8 +1907,7 @@ def skyviewer():
         spectral_fit_catalog_available=SPECTRAL_FITS_FILE.is_file(),
         master_catalog=catalog in {"master", "homepage"},
         homepage_catalog=catalog == "homepage",
-        advanced_url=url_for("source_search"),
-        login_url=url_for("ecsc.login", next=url_for("source_search")),
+        advanced_url=url_for("source_search")
     )
 
 @app.route("/about/credits")
@@ -1918,7 +1924,7 @@ def analysis():
     return render_template("site_page.html", page_title="Analysis")
 @app.route("/behind_the_scenes/processing")
 def processing(): 
-    return render_template("site_page.html", page_title="Processing")
+    return render_template("/behind_the_scenes/processing.html", page_title="Building the eCSC")
 @app.route("/data_access/download")
 @login_required
 def download():
@@ -1947,19 +1953,6 @@ def download():
 @login_required
 def download_catalog():
     return send_file(DATA_FILE, as_attachment=True, download_name="CSC_AGN_prepared.fits")
-
-
-@app.route("/data_access/download/spectral-fits")
-@login_required
-def download_spectral_fits():
-    if not SPECTRAL_DB.exists():
-        abort(503, description="The spectral-fit supplement has not been built on this server.")
-    return send_file(
-        SPECTRAL_DB,
-        as_attachment=True,
-        download_name="CSC_AGN_spectral_fits.sqlite",
-        mimetype="application/vnd.sqlite3",
-    )
 
 
 @app.route("/data_access/download/spectral-information")
@@ -2120,8 +2113,8 @@ def organization():
         catalog_columns=get_catalog_column_info(),
     )
 @app.route("/data_access/overview")
-def overview(): 
-    return render_template("site_page.html", page_title="Catalog overview")
+def overview():
+    return render_template("data_access/overview.html", page_title="A Guide to the eCSC")
 @app.route('/contact')
 def contact(): 
     return render_template('contact.html')
@@ -2135,26 +2128,10 @@ def api_data():
         abort(400, description="Unknown skyviewer catalog.")
     key = (
         dataset,
-        (
-            DATA_FILE.stat().st_mtime_ns
-            if dataset in {"default", "homepage"} or signed_in
-            else None
-        ),
-        (
-            MASTER_SOURCES_FILE.stat().st_mtime_ns
-            if dataset in {"master", "homepage"}
-            else None
-        ),
-        (
-            SPECTRAL_DB.stat().st_mtime_ns
-            if (signed_in or dataset == "homepage") and SPECTRAL_DB.exists()
-            else None
-        ),
-        (
-            SPECTRAL_FITS_FILE.stat().st_mtime_ns
-            if signed_in and SPECTRAL_FITS_FILE.is_file()
-            else None
-        ),
+        DATA_FILE.stat().st_mtime_ns,
+        MASTER_SOURCES_FILE.stat().st_mtime_ns if dataset in {"master", "homepage"} else None,
+        SPECTRAL_DB.stat().st_mtime_ns if SPECTRAL_DB.exists() else None,
+        SPECTRAL_FITS_FILE.stat().st_mtime_ns if SPECTRAL_FITS_FILE.is_file() else None,
         signed_in,
     )
     if _api_data_cache["key"] != key:

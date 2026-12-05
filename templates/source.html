@@ -54,7 +54,9 @@
 
 {% block content %}
 <main>
-  <a class="back" href="/">&larr; Back to the sky viewer</a>
+  {% if back_url %}
+<p><a href="{{ back_url }}">&larr; Back to search results</a></p>
+{% endif %}
 
   <h1 class="src">{{ name }}</h1>
   <p class="coords">

@@ -381,7 +381,7 @@
           <tr{% if highlight_id == row.id %} class="skyviewer-highlight" id="highlighted-source" aria-current="true"{% endif %}>
             {% for column in result_columns %}
             {% if column.key == 'name' %}
-              <td class="source-cell"><a class="source-name" href="{{ url_for('source_by_id', source_id=row.id) }}">{{ row.display_values[column.key] }}</a></td>
+              <td class="source-cell"><a class="source-name" href="{{ url_for('source_by_id', source_id=row.id, back=request.full_path.rstrip('?')) }}">{{ row.display_values[column.key] }}</a></td>
             {% else %}
               <td>{{ row.display_values[column.key] }}</td>
             {% endif %}
@@ -515,6 +515,28 @@
       }
       for (const group of document.querySelectorAll('[data-longform-group]')) {
         group.hidden = !group.querySelector('[data-longform-section]:not([hidden])');
+      }
+    });
+  }
+  // Don't submit empty fields: keeps the GET URL short enough for gunicorn/nginx.
+  if (sourceSearchForm) {
+    sourceSearchForm.addEventListener('submit', () => {
+      for (const el of sourceSearchForm.elements) {
+        if (!el.name || el.disabled) continue;
+        if (['checkbox', 'radio', 'submit', 'button'].includes(el.type)) continue;
+        if (el.value === '') {
+          el.disabled = true;
+          el.dataset.autoDisabled = '1';
+        }
+      }
+    });
+    // Back/forward navigation can restore the page with fields still disabled.
+    window.addEventListener('pageshow', () => {
+      for (const el of sourceSearchForm.elements) {
+        if (el.dataset.autoDisabled) {
+          el.disabled = false;
+          delete el.dataset.autoDisabled;
+        }
       }
     });
   }

@@ -1,0 +1,32 @@
+{% extends "index.html" %}
+{% block title %}{{ page_title }} | enhanced CSC{% endblock %}
+
+{% block content %}
+
+<main>
+  <h1>{{ page_title }}</h1>
+  <h2>The Parent Catalog</h2>
+  <p> 
+    The eCSC is built from sources detected at the master level in release 2.2 of the <em>Chandra</em> Source Catalog (CSC 2.2). 
+    To improve the signal-to-noise ratio, source detection in the CSC is performed upon stacking individual <em>Chandra</em> 
+    observations. As a result, the CSC is organized heirarchically into three levels: per-observation, stacked observation, and master. 
+    At the per-observation level, sources may appear in the catalog
+    multiple times if they appear in multiple <em>Chandra</em> pointings (see Figure 1a). If a source appears in multiple pointings that 
+    fall within 1 arcminute of each other, the observations are stacked. Sources that appear in multiple stacks may appear multiple times in the catalog (see Figure 1b). 
+    The master level contains the best-possible estimate of source properties given the information of all stacks the source appears in (see Figure 1c). 
+    Given this organization scheme, we derive the eCSC from the sources present at the master level of the CSC. 
+    <figure>
+        <img src="{{ url_for('static', filename='csc_organization.png') }}" alt="Catalog hierarchy" style="width: 100%; max-width: 600px; margin: 16px auto; display: block;">
+        <figcaption style="text-align: center; font-size: 14px; color: var(--muted);">Figure 1. The organization of the CSC. (a) The per-observation level, which 
+            allows sources that appear in multiple pointings to appear multiple times in the catalog. (b) The stacked observation level, which
+        allows sources that appear in multiple stacks to appear multiple times in the catalog. (c) The master level, which 
+    contains each detected source only once. Credit: <a href="https://cxc.cfa.harvard.edu/csc/"><em>Chandra</em> Source Catalog </a></figcaption>
+    </figure>
+  </p>
+  <p> 
+    Please visit the <a href= "https://cxc.cfa.harvard.edu/csc/"> <em>Chandra</em> Source Catalog website</a> to learn more.
+  </p>
+  <h2> The Crossmatching process </h2> 
+  <h2> Redshift estimation </h2> 
+</main>
+{% endblock %}

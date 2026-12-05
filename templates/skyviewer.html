@@ -86,38 +86,39 @@
   </div>
   <aside class="map-panel" id="category-panel">
     <h2><label for="map-category">Source type</label></h2>
-    <select id="map-category" {% if not signed_in %}disabled{% endif %}>
+    <select id="map-category">
       <option value="">All source types</option>
       <option value="agn">AGN</option>
       <option value="starforming">Star-forming (BPT)</option>
       <option value="composite">Composite (BPT)</option>
       <option value="liner">LINER (BPT)</option>
     </select>
-    <fieldset id="agn-methods" hidden {% if not signed_in %}disabled{% endif %}>
+    <fieldset id="agn-methods" hidden>
       <legend>AGN selection criteria</legend>
       <label class="method-toggle"><input type="checkbox" value="xray" checked><i style="background:#2878d0"></i>X-ray AGN (Fabbiano+1989)</label>
       <label class="method-toggle"><input type="checkbox" value="wedge" checked><i style="background:#d94848"></i>IR AGN (Mateos+2012)</label>
       <label class="method-toggle"><input type="checkbox" value="line" checked><i style="background:#d94848"></i>IR AGN (Assef+2018)</label>
       <label class="method-toggle"><input type="checkbox" value="optical" checked><i style="background:#27965a"></i>Optical AGN (Baldwin+1981)</label>
     </fieldset>
-    <fieldset id="catalog-filters" {% if not signed_in %}disabled{% endif %}>
+    <fieldset id="catalog-filters">
       <legend>Catalog filters</legend>
       <section class="filter-group" aria-labelledby="optical-filters-heading">
         <h3 id="optical-filters-heading">Optical cross-matches</h3>
         <label class="catalog-filter"><input type="checkbox" data-group="optical" value="sdss">SDSS</label>
         <label class="catalog-filter"><input type="checkbox" data-group="optical" value="desi">DESI</label>
         <label class="catalog-filter"><input type="checkbox" data-group="optical" value="panstarrs">Pan-STARRS</label>
-        <label class="catalog-filter"><input type="checkbox" data-group="optical" value="legacy">Legacy Survey</label>
       </section>
       <section class="filter-group" aria-labelledby="infrared-filters-heading">
         <h3 id="infrared-filters-heading">Infrared cross-matches</h3>
         <label class="catalog-filter"><input type="checkbox" data-group="infrared" value="wise">WISE</label>
       </section>
       <section class="filter-group" aria-labelledby="other-filters-heading">
-        <h3 id="other-filters-heading">Other catalog matches</h3>
+        <h3 id="other-filters-heading">Multiwavelength cross-matches</h3>
         <label class="catalog-filter"><input type="checkbox" data-group="other" value="agndb">AGN-DB</label>
+        <label class="catalog-filter"><input type="checkbox" data-group="other" value="legacy">Legacy Survey</label>
       </section>
       <section class="filter-group" aria-label="Source data availability">
+        <h3 id="other-selections-heading"> Other selection criteria </h3>
         <label class="catalog-filter"><input type="checkbox" data-filter="redshift">Has spectroscopic redshift</label>
         <label class="catalog-filter"><input type="checkbox" data-filter="spectral-fit"
           {% if not spectral_fit_catalog_available %}disabled{% endif %}>Has spectral fit</label>
@@ -126,11 +127,9 @@
       <p class="panel-hint">Add <code>data/eCSC_spectral_information.fits</code> to enable the spectral-fit filter.</p>
       {% endif %}
     </fieldset>
-    {% if not signed_in %}<p class="panel-hint"><a href="{{ login_url }}">Sign in</a> to filter by source type.</p>{% endif %}
   </aside>
 </div>
 <div id="info" aria-live="polite">
-  {% if signed_in %}Click a source to see its details here.{% else %}Sign in to open source details or download data.{% endif %}
 </div>
 <div class="bar">
   {% if homepage_catalog %}
@@ -146,7 +145,6 @@
     <datalist id="source-names"></datalist>
     <button type="submit">Find</button>
   </form>
-  {% if not signed_in %}<span class="map-hint">Search sources by name or properties on the <a href="{{ advanced_url }}" target="_top">Search sources</a> page.</span>{% endif %}
   <span class="map-hint">Use the Aladin controls to pan and zoom; click a source to select it.</span>
   <span id="status">Loading source positions…</span>
   <span id="search-status" role="status" aria-live="polite"></span>
