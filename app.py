@@ -22,12 +22,13 @@ import gdown
 from catalog_column_metadata import unit_for_column
 from ecsc import init_ecsc
 from ecsc.views import must_change_password
-
+from ecsc.common import DATA as ECSC_DATA_DIR, USERS_DB
 app = Flask(__name__)
+
+INSTITUTION_LOCATIONS_FILE = ECSC_DATA_DIR / "institution_locations.json"
 
 # ECSC account portal (see ecsc/ and INTEGRATION.md).
 init_ecsc(app)
-
 
 @app.before_request
 def migrate_legacy_portal_session():
@@ -1445,8 +1446,63 @@ def source_by_master_id(master_id):
             ("Has spectral fit", "No"),
         ],
     )
+def get_user_institution_map():
+    """Aggregate approved users by institution, with map coordinates.
+ 
+    Returns only institution names and counts -- never names or emails.
+    Coordinates come from institution_locations.json (see geocode_institutions.py).
+    """
+    counts = {}
+    if USERS_DB.is_file():
+        connection = sqlite3.connect(f"{USERS_DB.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+            if "institution" in columns:
+                where = "approved=1 AND " if "approved" in columns else ""
+                rows = connection.execute(
+                    f"SELECT institution FROM users WHERE {where}"
+                    "institution IS NOT NULL AND TRIM(institution) != ''"
+                ).fetchall()
+                for (institution,) in rows:
+                    key = " ".join(institution.split()).casefold()
+                    counts[key] = counts.get(key, 0) + 1
+        finally:
+            connection.close()
+ 
+    try:
+        locations = json.loads(INSTITUTION_LOCATIONS_FILE.read_text())
+    except (OSError, ValueError):
+        locations = {}
+ 
+    places, unlocated = [], 0
+    for key, count in counts.items():
+        loc = locations.get(key) or {}
+        lat, lon = loc.get("lat"), loc.get("lon")
+        if not (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+                and -90 <= lat <= 90 and -180 <= lon <= 180):
+            unlocated += count
+            continue
+        places.append({
+            "name": loc.get("name") or key,
+            "lat": lat, "lon": lon,
+            "country": loc.get("country", ""),
+            "count": count,
+        })
+    places.sort(key=lambda p: (-p["count"], p["name"].casefold()))
+    return {
+        "places": places,
+        "total_users": sum(counts.values()),
+        "unlocated_users": unlocated,
+        "country_count": len({p["country"] for p in places if p["country"]}),
+    }
 
-
+@app.route("/about/users")
+def users():
+    return render_template(
+        "about/our_users.html",
+        page_title="Our users",
+        **get_user_institution_map(),
+    )
 @app.route("/api/spectrum/<int:source_id>")
 def api_source_spectrum(source_id):
     table, _ = get_table()
@@ -1953,7 +2009,7 @@ def team():
     return render_template("site_page.html", page_title="Our team")
 @app.route("/about/users")
 def users(): 
-    return render_template("site_page.html", page_title="Our users")
+    return render_template("/about/our_users.html", page_title="Our users")
 @app.route("/behind_the_scenes/analysis")
 def analysis(): 
     return render_template("/behind_the_scenes/analysis.html", page_title="Analyzing the eCSC")

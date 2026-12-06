@@ -1,0 +1,100 @@
+{% extends "index.html" %}
+{% block title %}{{ page_title }} | enhanced CSC{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  .users-intro { padding-bottom: 8px; }
+  .users-wide { width: 100%; max-width: 1100px; margin: 0 auto; padding: 0 20px 64px; }
+  .users-stats { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 16px; }
+  .users-stat { flex: 1 1 140px; padding: 12px 16px; border: 1px solid var(--line);
+                border-radius: 10px; background: var(--panel); }
+  .users-stat strong { display: block; font-size: 26px; color: var(--accent); line-height: 1.2; }
+  .users-stat span { color: var(--muted); font-size: 13px; }
+  #users-map { height: 520px; border: 1px solid var(--line); border-radius: 10px; }
+  .users-empty { padding: 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); }
+  .users-list { margin-top: 24px; }
+  .users-list summary { cursor: pointer; color: var(--accent); margin-bottom: 10px; }
+  .users-list table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  .users-list th, .users-list td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+  .users-list td.n { text-align: right; font-variant-numeric: tabular-nums; width: 90px; }
+  .users-note { color: var(--muted); font-size: 13px; margin-top: 10px; }
+  @media (max-width: 700px) { #users-map { height: 380px; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<main class="users-intro">
+  <h1>{{ page_title }}</h1>
+  <p>
+    The eCSC is used by researchers around the world. The map below shows the institutions of
+    registered users. Only institution names and counts are shown; no names or email addresses
+    are displayed.
+  </p>
+</main>
+
+<div class="users-wide">
+  <div class="users-stats">
+    <div class="users-stat"><strong>{{ total_users }}</strong><span>registered users</span></div>
+    <div class="users-stat"><strong>{{ places|length }}</strong><span>institutions on the map</span></div>
+    <div class="users-stat"><strong>{{ country_count }}</strong><span>countries</span></div>
+  </div>
+
+  {% if places %}
+  <div id="users-map" role="application" aria-label="World map of user institutions"></div>
+  {% else %}
+  <p class="users-empty">No institution locations are available yet.</p>
+  {% endif %}
+
+  {% if places %}
+  <details class="users-list">
+    <summary>Show all {{ places|length }} institutions as a list</summary>
+    <table>
+      <thead><tr><th scope="col">Institution</th><th scope="col">Country</th><th scope="col" class="n">Users</th></tr></thead>
+      <tbody>
+        {% for place in places %}
+        <tr><td>{{ place.name }}</td><td>{{ place.country or '' }}</td><td class="n">{{ place.count }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% endif %}
+  {% if unlocated_users %}
+  <p class="users-note">{{ unlocated_users }} user{{ '' if unlocated_users == 1 else 's' }} not shown on the map (institution not yet located).</p>
+  {% endif %}
+</div>
+
+{% if places %}
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const places = {{ places|tojson }};
+  const map = L.map('users-map', { worldCopyJump: true, minZoom: 1, scrollWheelZoom: false });
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+
+  const bounds = [];
+  for (const place of places) {
+    const radius = 6 + 3 * Math.sqrt(place.count);
+    const marker = L.circleMarker([place.lat, place.lon], {
+      radius, color: '#5b368e', weight: 1.5, fillColor: '#7046a8', fillOpacity: 0.55
+    }).addTo(map);
+    // Institution names are user-entered: build the popup from text nodes, never HTML.
+    const box = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = place.name;
+    box.append(title, document.createElement('br'),
+      document.createTextNode(place.count + (place.count === 1 ? ' user' : ' users')));
+    marker.bindPopup(box);
+    marker.bindTooltip(place.name);
+    bounds.push([place.lat, place.lon]);
+  }
+  if (bounds.length === 1) map.setView(bounds[0], 5);
+  else map.fitBounds(bounds, { padding: [30, 30], maxZoom: 6 });
+  // Enable wheel zoom only after the map is clicked, so page scrolling isn't hijacked.
+  map.on('click', () => map.scrollWheelZoom.enable());
+  map.on('mouseout', () => map.scrollWheelZoom.disable());
+</script>
+{% endif %}
+{% endblock %}
