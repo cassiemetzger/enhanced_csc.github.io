@@ -23,8 +23,59 @@ COLUMN_UNITS = {
     "flux_aper_hilim_b": "erg/cm2/s",
 }
 
+# Units for eCSC_spectral_information.fits (guessed from value ranges in
+# CSC_AGN_nov16_out.txt; review the ones marked "guess").
+SPECTRAL_FIT_UNITS = {
+    "CSC_ID": "--",
+    "RA": "deg",
+    "DEC": "deg",
+    "z": "--",
+    "Lum_Xray": "erg/s",
+    "XRAY_AGN": "--",
+    "IR_AGN_wedge": "--",
+    "IR_AGN_line": "--",
+    "BPT_CLASS": "--",
+    "OUTFLOW": "--",
+    "BROAD": "--",
+    # Black-hole masses (linear, not log) -- guess
+    "MBH_halpha": "Msun", "E_MBH_halpha": "Msun",
+    "MBH_hbeta": "Msun", "E_MBH_hbeta": "Msun",
+    "MBH_MgII": "Msun", "E_MBH_MgII": "Msun",
+    "MBH_CIV": "Msun", "E_MBH_CIV": "Msun",
+    # Host-galaxy properties from the NBURSTS stellar fit -- guess
+    "Mstar_g": "Msun",
+    "M_g": "mag",
+    "ML_g": "Msun/Lsun",
+    "L_g": "Lsun",
+    "EBV": "mag",
+    "DL": "pc",
+    "NBURSTS_file": "--",
+    "FLAG0": "--", "FLAG1": "--", "FLAG2": "--",
+    "FLAG3": "--", "FLAG4": "--", "FLAG5": "--",
+    "FLAG0_DETAILED": "--", "FLAG2_DETAILED": "--",
+}
+
+
+def _spectral_fit_unit(column_name):
+    """Units for eCSC_spectral_information.fits columns, or None if not one."""
+    if column_name in SPECTRAL_FIT_UNITS:
+        return SPECTRAL_FIT_UNITS[column_name]
+    name = column_name[2:] if column_name.startswith("E_") else column_name
+    if name in SPECTRAL_FIT_UNITS:
+        return SPECTRAL_FIT_UNITS[name]
+    if name.startswith("FWHM_"):
+        return "km/s"
+    # Emission-line fluxes: "<line>_NL", "<line>_OUT", "<line>_BL" (and E_ errors).
+    # Fluxes are assumed to be in SDSS/DESI spectrum units -- guess
+    if name.endswith(("_NL", "_OUT", "_BL")):
+        return "10^-17 erg/cm2/s"
+    return None
+
 
 def _estimated_unit(column_name, numeric):
+    spectral = _spectral_fit_unit(column_name)
+    if spectral is not None:
+        return spectral
     name = column_name.lower()
     for suffix in ("_lolim", "_hilim"):
         if name.endswith(suffix):

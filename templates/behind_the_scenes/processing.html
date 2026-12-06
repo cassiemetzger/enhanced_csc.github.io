@@ -2,10 +2,72 @@
 {% block title %}{{ page_title }} | enhanced CSC{% endblock %}
 
 {% block content %}
+<style>
+  html { scroll-behavior: smooth; }
 
+  .page-layout {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 40px;
+    width: 100%;
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 32px 20px 64px;
+  }
+  /* override the global 'main' sizing from index.html */
+  .page-layout main { max-width: none; margin: 0; padding: 0; }
+  .page-layout h2 { scroll-margin-top: 16px; }
+
+  .side-toc {
+    position: sticky;
+    top: 16px;
+    align-self: start;
+    border-right: 1px solid var(--line);
+    padding-right: 16px;
+  }
+  .side-toc h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em;
+                 color: var(--muted); margin: 0 0 10px; }
+  .side-toc ul { list-style: none; margin: 0; padding: 0; }
+  .side-toc a { display: block; padding: 6px 10px; border-radius: 6px;
+                color: var(--ink); text-decoration: none; font-size: 15px; }
+  .side-toc a:hover { background: var(--panel); color: var(--accent); }
+
+  @media (max-width: 800px) {
+    .page-layout { grid-template-columns: 1fr; gap: 16px; }
+    .side-toc { position: static; border-right: 0; border-bottom: 1px solid var(--line);
+                padding: 0 0 12px; }
+  }
+
+  .info-table {
+    border-collapse: collapse;
+    border: 2px solid #888;
+    margin: 1.5em auto;
+    width: auto;
+    min-width: 400px;
+    max-width: 100%;
+  }
+  .info-table th,
+  .info-table td {
+    border: 1px solid #888;
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+</style>
+<div class="page-layout">
+  <nav class="side-toc" aria-label="On this page">
+    <h2>On this page</h2>
+    <ul>
+      <li><a href="#parent">The Parent Catalog</a></li>
+      <li><a href="#crossmatch">The Crossmatching Process</a></li>
+      <li><a href="#redshift">Redshift Estimate</a></li>
+      <li><a href = "#spectra">Spectral Fitting</a></li>
+    </ul>
+  </nav>
 <main>
   <h1>{{ page_title }}</h1>
-  <h2>The Parent Catalog</h2>
+ <h2 id="parent">The Parent Catalog</h2>
   <p> 
     The eCSC is built from sources detected at the master level in release 2.2 of the <em>Chandra</em> Source Catalog (CSC 2.2). 
     To improve the signal-to-noise ratio, source detection in the CSC is performed upon stacking individual <em>Chandra</em> 
@@ -26,7 +88,8 @@
   <p> 
     Please visit the <a href= "https://cxc.cfa.harvard.edu/csc/"> <em>Chandra</em> Source Catalog website</a> to learn more.
   </p>
-  <h2> The Crossmatching process </h2> 
-  <h2> Redshift estimation </h2> 
+  <h2 id="crossmatch">The Crossmatching process </h2> 
+  <h2 id="redshift"> Redshift estimation </h2> 
+  <h2 id="spectra">Spectral Fitting</h2>
 </main>
 {% endblock %}

@@ -1,5 +1,5 @@
 {% extends "index.html" %}
-{% block title %}Search sources | enhanced CSC{% endblock %}
+{% block title %}eCSC | Search {% endblock %}
 {% block head %}
 <style>
   .search-page { max-width: 1440px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 40px) 48px; }
@@ -175,7 +175,7 @@
   {% else %}
   <h1>Search sources</h1>
   <p class="search-intro">Find sources in the full CSC AGN catalog and refine by position, classification, or measured quantities.</p>
-  <p class="search-intro">Searching and browsing results is public. Sign in to open full source details or download catalog files.</p>
+  <p class="search-intro">Searching and browsing results is public. Sign in to download catalog files.</p>
 
   <form method="get" class="search-card" id="source-search-form">
     <label class="field-label name-field">Source name
@@ -283,11 +283,6 @@
     <div class="search-actions">
       <button class="btn primary" type="submit">Search sources</button>
       <a class="btn" href="{{ reset_url }}">Reset</a>
-      {% if session.get('ecsc_uid') %}
-      <a class="btn" href="{{ url_for('download_catalog_csv') }}">Download full catalog (CSV)</a>
-      {% else %}
-      <a class="btn" href="{{ url_for('ecsc.login', next=url_for('download_catalog_csv')) }}">Sign in to download catalog (CSV)</a>
-      {% endif %}
     </div>
 
     <details class="advanced-panel" id="advanced-panel" {% if advanced %}open{% endif %}>

@@ -58,7 +58,7 @@ DEFAULT_DATA_DIR = (
 )
 DATA_DIR = Path(os.environ.get("CSC_AGN_DATA_CACHE", DEFAULT_DATA_DIR))
 DATA_FILE = Path(os.environ.get(
-    "CSC_AGN_DATA_FILE", DATA_DIR / "CSC_AGN_prepared.fits"
+    "CSC_AGN_DATA_FILE", DATA_DIR / "Multiwave_10_30.fits"
 ))
 MASTER_SOURCES_FILE = Path(__file__).parent / "data" / "master_level_sources.tsv"
 SPECTRAL_DB = Path(os.environ.get(
@@ -653,7 +653,42 @@ def _catalog_column_info(mtime_ns):
 
 def get_catalog_column_info():
     return _catalog_column_info(DATA_FILE.stat().st_mtime_ns)
+@lru_cache(maxsize=2)
+def _spectral_column_info(mtime_ns):
+    columns = []
+    with fits.open(SPECTRAL_FITS_FILE, memmap=True) as hdus:
+        table_hdu = next(
+            (hdu for hdu in hdus
+             if getattr(hdu, "data", None) is not None
+             and getattr(hdu, "columns", None) is not None),
+            None,
+        )
+        if table_hdu is None:
+            return columns
+        for column in table_hdu.columns:
+            values = table_hdu.data[column.name]
+            lower = upper = "Not applicable"
+            numeric = values.ndim == 1 and values.dtype.kind in "iuf"
+            if numeric:
+                finite_values = values[np.isfinite(values)]
+                if finite_values.size:
+                    lower = format_catalog_bound(finite_values.min())
+                    upper = format_catalog_bound(finite_values.max())
+                else:
+                    lower = upper = "No finite values"
+            columns.append({
+                "name": column.name,
+                "unit": unit_for_column(column.name, column.unit, numeric),
+                "lower": lower,
+                "upper": upper,
+            })
+    return columns
 
+
+def get_spectral_column_info():
+    if not SPECTRAL_FITS_FILE.is_file():
+        return []
+    return _spectral_column_info(SPECTRAL_FITS_FILE.stat().st_mtime_ns)
 
 def _spectral_connection():
     return sqlite3.connect(f"{SPECTRAL_DB.resolve().as_uri()}?mode=ro", uri=True)
@@ -1921,7 +1956,7 @@ def users():
     return render_template("site_page.html", page_title="Our users")
 @app.route("/behind_the_scenes/analysis")
 def analysis(): 
-    return render_template("site_page.html", page_title="Analysis")
+    return render_template("/behind_the_scenes/analysis.html", page_title="Analyzing the eCSC")
 @app.route("/behind_the_scenes/processing")
 def processing(): 
     return render_template("/behind_the_scenes/processing.html", page_title="Building the eCSC")
@@ -2106,15 +2141,14 @@ def download_catalog_csv():
         mimetype="text/csv",
         headers={"Content-Disposition": 'attachment; filename="CSC_AGN_catalog.csv"'},
     )
-@app.route("/data_access/organization")
-def organization(): 
-    return render_template(
-        "data_access/organization.html",
-        catalog_columns=get_catalog_column_info(),
-    )
 @app.route("/data_access/overview")
 def overview():
-    return render_template("data_access/overview.html", page_title="A Guide to the eCSC")
+    return render_template(
+        "data_access/overview.html",
+        page_title="A Guide to the eCSC",
+        catalog_columns=get_catalog_column_info(),
+        spectral_columns = get_spectral_column_info(),
+    )
 @app.route('/contact')
 def contact(): 
     return render_template('contact.html')
