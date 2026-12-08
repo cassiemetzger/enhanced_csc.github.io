@@ -23,6 +23,7 @@ from catalog_column_metadata import unit_for_column
 from ecsc import init_ecsc
 from ecsc.views import must_change_password
 from ecsc.common import DATA as ECSC_DATA_DIR, USERS_DB
+from us_regions import us_region
 app = Flask(__name__)
 
 INSTITUTION_LOCATIONS_FILE = ECSC_DATA_DIR / "institution_locations.json"
@@ -122,7 +123,6 @@ def ensure_data():
         DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
         print("Downloading data file from Google Drive (first run only)...")
         gdown.download(f"https://drive.google.com/uc?id={DRIVE_FILE_ID}", str(DATA_FILE), quiet=False)
-
 
 def _r2_client():
     """Create the S3-compatible Cloudflare R2 client on first use."""
@@ -618,7 +618,12 @@ _cache = {
 _fit_cache = {"mtime": None, "sources": None, "missing_logged": False}
 _search_fit_cache = {"mtime": None, "bpt": None, "nbursts": None, "classes": None}
 _catalog_match_cache = {"mtime": None, "matches": {}}
-_api_data_cache = {"key": None, "body": None}
+_api_data_cache = {
+    "key": None, "records": None, "geometry": None,
+    "body": None, "gzip_body": None,
+}
+_name_search_cache = {"names": None, "folded": None}
+MAX_CONE_RADIUS_DEG = 180.0   # keep >= the client's MAX_VIEW_RADIUS * LOAD_PADDING
 
 
 def format_catalog_bound(value):
@@ -956,6 +961,34 @@ def get_table():
         )
     return _cache["table"], _cache["index"]
 
+@app.get("/api/search")
+def api_search():
+    if "ecsc_uid" not in session:
+        return jsonify(error="Sign in to search source names."), 401
+    query = request.args.get("q", "").strip().casefold()
+    limit = max(1, min(request.args.get("limit", 25, type=int), 100))
+    if not query:
+        return jsonify([])
+
+    table, _ = get_table()
+    names = _cache["names"]
+    if _name_search_cache["names"] is not names:
+        _name_search_cache.update(names=names, folded=[n.casefold() for n in names])
+
+    exact, prefix, inside = [], [], []
+    for i, folded in enumerate(_name_search_cache["folded"]):
+        if folded == query:
+            exact.append(i)
+        elif folded.startswith(query):
+            prefix.append(i)
+        elif query in folded and len(inside) < limit:
+            inside.append(i)
+
+    ra, dec = table["ra"], table["dec"]
+    return jsonify([
+        {"id": i, "name": names[i], "ra": float(ra[i]), "dec": float(dec[i])}
+        for i in (exact + prefix + inside)[:limit]
+    ])
 
 def display_value(column, value):
     """Format a table cell as text for the detail page."""
@@ -1446,11 +1479,29 @@ def source_by_master_id(master_id):
             ("Has spectral fit", "No"),
         ],
     )
-def get_user_institution_map():
-    """Aggregate approved users by institution, with map coordinates.
- 
-    Returns only institution names and counts -- never names or emails.
-    Coordinates come from institution_locations.json (see geocode_institutions.py).
+def _valid_point(lat, lon):
+    return (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+            and -90 <= lat <= 90 and -180 <= lon <= 180)
+
+
+# ---- near the top of app.py, with the other imports ----
+# from ecsc.common import DATA as ECSC_DATA_DIR, USERS_DB
+# from us_regions import us_region
+
+# ---- with the other helpers (replaces get_user_region_map / get_user_institution_map) ----
+INSTITUTION_LOCATIONS_FILE = ECSC_DATA_DIR / "institution_locations.json"
+
+
+def _valid_point(lat, lon):
+    return (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+            and -90 <= lat <= 90 and -180 <= lon <= 180)
+
+
+def get_user_country_map():
+    """Count approved users per country (the US is split into four broad regions).
+
+    Institution names and exact coordinates never leave the server: the result
+    holds only a country or US-region label, a fixed point for it, and a count.
     """
     counts = {}
     if USERS_DB.is_file():
@@ -1468,40 +1519,55 @@ def get_user_institution_map():
                     counts[key] = counts.get(key, 0) + 1
         finally:
             connection.close()
- 
+
     try:
         locations = json.loads(INSTITUTION_LOCATIONS_FILE.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        app.logger.warning("Could not read %s: %s", INSTITUTION_LOCATIONS_FILE, error)
         locations = {}
- 
-    places, unlocated = [], 0
+
+    places_by_bucket, country_groups, unlocated = {}, set(), 0
     for key, count in counts.items():
         loc = locations.get(key) or {}
         lat, lon = loc.get("lat"), loc.get("lon")
-        if not (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
-                and -90 <= lat <= 90 and -180 <= lon <= 180):
+        country = (loc.get("country") or "").strip()
+        code = (loc.get("country_code") or "").strip().upper()
+        group = code or country.casefold()
+        if not _valid_point(lat, lon) or not group:
             unlocated += count
             continue
-        places.append({
-            "name": loc.get("name") or key,
-            "lat": lat, "lon": lon,
-            "country": loc.get("country", ""),
-            "count": count,
-        })
-    places.sort(key=lambda p: (-p["count"], p["name"].casefold()))
+        country_groups.add(group)
+        point = (loc.get("country_lat"), loc.get("country_lon"))
+        if not _valid_point(*point):
+            # Older entry without a country point: use the location rounded to 5 degrees
+            # (about 500 km) until `geocode_institutions.py --backfill` is run.
+            point = (round(lat / 5) * 5, round(lon / 5) * 5)
+        label, bucket = country or code, group
+        if code == "US":
+            region = us_region(loc.get("state"))   # broad Census region, never the state
+            if region:
+                label, point, bucket = region[0], region[1:], "US:" + region[0]
+        entry = places_by_bucket.setdefault(
+            bucket, {"label": label, "lat": point[0], "lon": point[1], "count": 0}
+        )
+        entry["count"] += count
+
+    places = sorted(places_by_bucket.values(), key=lambda p: (-p["count"], p["label"].casefold()))
     return {
         "places": places,
         "total_users": sum(counts.values()),
         "unlocated_users": unlocated,
-        "country_count": len({p["country"] for p in places if p["country"]}),
+        "country_count": len(country_groups),
     }
 
+
+# ---- replace the existing /about/users route ----
 @app.route("/about/users")
 def users():
     return render_template(
         "about/our_users.html",
-        page_title="Our users",
-        **get_user_institution_map(),
+        page_title="Our Users",
+        **get_user_country_map(),
     )
 @app.route("/api/spectrum/<int:source_id>")
 def api_source_spectrum(source_id):
@@ -1985,6 +2051,39 @@ def about():
             },
         ],
     )
+START_SOURCE = os.environ.get("CSC_AGN_START_SOURCE", "").strip()
+START_RA = float(os.environ.get("CSC_AGN_START_RA", 40.09991))
+START_DEC = float(os.environ.get("CSC_AGN_START_DEC", -8.43352))
+START_FOV_DEG = 0.5
+
+
+def get_initial_target():
+    # A named source wins if CSC_AGN_START_SOURCE is set and found
+    if START_SOURCE:
+        table, index = get_table()
+        i = index.get(START_SOURCE.lower())
+        if i is not None:
+            return {
+                "ra": float(table["ra"][i]),
+                "dec": float(table["dec"][i]),
+                "fov": START_FOV_DEG,
+            }
+    return {"ra": START_RA, "dec": START_DEC, "fov": START_FOV_DEG}
+
+
+def get_initial_target():
+    table, index = get_table()
+    i = index.get(START_SOURCE.lower()) if START_SOURCE else None
+    if i is None:
+        candidates = np.flatnonzero(
+            _cache["xray_agn"] | _cache["ir_wedge"] | _cache["ir_line"]
+        )
+        i = int(candidates[0]) if candidates.size else 0
+    return {
+        "ra": float(table["ra"][i]),
+        "dec": float(table["dec"][i]),
+        "fov": START_FOV_DEG,
+    }
 
 
 @app.route("/skyviewer")
@@ -1998,7 +2097,8 @@ def skyviewer():
         spectral_fit_catalog_available=SPECTRAL_FITS_FILE.is_file(),
         master_catalog=catalog in {"master", "homepage"},
         homepage_catalog=catalog == "homepage",
-        advanced_url=url_for("source_search")
+        advanced_url=url_for("source_search"),
+        initial_target=get_initial_target(),
     )
 
 @app.route("/about/credits")
@@ -2007,9 +2107,6 @@ def credits():
 @app.route("/about/team")
 def team(): 
     return render_template("site_page.html", page_title="Our team")
-@app.route("/about/users")
-def users(): 
-    return render_template("/about/our_users.html", page_title="Our users")
 @app.route("/behind_the_scenes/analysis")
 def analysis(): 
     return render_template("/behind_the_scenes/analysis.html", page_title="Analyzing the eCSC")
@@ -2038,7 +2135,6 @@ def download():
         has_spectral_fits=SPECTRAL_FITS_FILE.is_file(),
         has_nbursts_archive=NBURSTS_ARCHIVE.is_file(),
     )
-
 
 @app.route("/data_access/download/catalog")
 @login_required
@@ -2210,12 +2306,75 @@ def contact():
     return render_template('contact.html')
 
 
+def _unit_vectors(records):
+    """Unit vectors for each record's RA/DEC, so cone tests are one matrix product."""
+    ra = np.radians(np.fromiter((r["RA"] for r in records), float, len(records)))
+    dec = np.radians(np.fromiter((r["DEC"] for r in records), float, len(records)))
+    return np.column_stack((
+        np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec),
+    ))
+
+
+def _in_cone(vectors, ra0, dec0, radius):
+    if radius >= 180:
+        return np.ones(len(vectors), dtype=bool)
+    ra, dec = math.radians(ra0), math.radians(dec0)
+    center = np.array([
+        math.cos(dec) * math.cos(ra), math.cos(dec) * math.sin(ra), math.sin(dec),
+    ])
+    return vectors @ center >= math.cos(math.radians(radius))
+
+
+def _parse_cone():
+    """Return (ra, dec, radius) from the query string, or None if no cone was requested."""
+    if not any(key in request.args for key in ("ra", "dec", "radius")):
+        return None
+    ra0 = request.args.get("ra", type=float)
+    dec0 = request.args.get("dec", type=float)
+    radius = request.args.get("radius", type=float)
+    values = (ra0, dec0, radius)
+    if (any(v is None or not math.isfinite(v) for v in values)
+            or not -90 <= dec0 <= 90 or radius <= 0):
+        abort(400, description="ra, dec and radius must all be valid numbers.")
+    return ra0 % 360, dec0, min(radius, MAX_CONE_RADIUS_DEG)
+
+
+def _cone_payload(dataset, cone):
+    records, geometry = _api_data_cache["records"], _api_data_cache["geometry"]
+    ra0, dec0, radius = cone
+    if dataset != "homepage":
+        indices = np.flatnonzero(_in_cone(geometry["vectors"], ra0, dec0, radius))
+        return [records[i] for i in indices]
+
+    prepared_all, master_all = records["prepared"], records["master"]
+    prepared = [
+        prepared_all[i]
+        for i in np.flatnonzero(_in_cone(geometry["prepared"], ra0, dec0, radius))
+    ]
+    master = [
+        master_all[i]
+        for i in np.flatnonzero(_in_cone(geometry["master"], ra0, dec0, radius))
+    ]
+    # Master rows point at prepared rows through source_id. Include any matched
+    # prepared row that falls just outside the cone so the client can link them.
+    have = {row["id"] for row in prepared}
+    for row in master:
+        source_id = row.get("source_id")
+        if source_id is not None and source_id not in have:
+            position = geometry["prepared_pos"].get(source_id)
+            if position is not None:
+                prepared.append(prepared_all[position])
+                have.add(source_id)
+    return {"master": master, "prepared": prepared}
+
+
 @app.route("/api/data")
 def api_data():
     signed_in = "ecsc_uid" in session
     dataset = request.args.get("catalog", "default")
     if dataset not in {"default", "master", "homepage"}:
         abort(400, description="Unknown skyviewer catalog.")
+    cone = _parse_cone()
     key = (
         dataset,
         DATA_FILE.stat().st_mtime_ns,
@@ -2227,22 +2386,38 @@ def api_data():
     if _api_data_cache["key"] != key:
         if dataset == "homepage":
             records = read_homepage_source_data()
-        elif dataset == "master":
-            records = read_master_source_data()
+            geometry = {
+                "master": _unit_vectors(records["master"]),
+                "prepared": _unit_vectors(records["prepared"]),
+                "prepared_pos": {r["id"]: i for i, r in enumerate(records["prepared"])},
+            }
         else:
-            records = read_data()
-        body = app.json.dumps(records).encode("utf-8")
+            records = read_master_source_data() if dataset == "master" else read_data()
+            geometry = {"vectors": _unit_vectors(records)}
         _api_data_cache.update(
-            key=key,
-            body=body,
-            gzip_body=gzip.compress(body, compresslevel=6, mtime=0),
+            key=key, records=records, geometry=geometry, body=None, gzip_body=None,
         )
+
+    if cone is not None:
+        body = app.json.dumps(_cone_payload(dataset, cone)).encode("utf-8")
+        gzip_body = None
+    else:
+        # No cone requested: serve the full catalog, as before
+        if _api_data_cache["body"] is None:
+            body = app.json.dumps(_api_data_cache["records"]).encode("utf-8")
+            _api_data_cache.update(
+                body=body, gzip_body=gzip.compress(body, compresslevel=6, mtime=0),
+            )
+        body, gzip_body = _api_data_cache["body"], _api_data_cache["gzip_body"]
+
     compressed = request.accept_encodings["gzip"] > 0
     headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
     if compressed:
         headers["Content-Encoding"] = "gzip"
+        if gzip_body is None:
+            gzip_body = gzip.compress(body, compresslevel=3, mtime=0)
     return Response(
-        _api_data_cache["gzip_body"] if compressed else _api_data_cache["body"],
+        gzip_body if compressed else body,
         mimetype="application/json",
         headers=headers,
     )

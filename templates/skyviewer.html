@@ -80,6 +80,7 @@
   <aside class="map-panel" id="catalog-legend" aria-label="Catalog layer visibility">
     <h2>Catalog layers</h2>
     <div id="layer-toggles"></div>
+    <p class="panel-hint">Counts show sources loaded so far. More load as you pan and zoom.</p>
   </aside>
   <div id="sky" role="application" aria-label="Interactive Aladin sky map">
     <div id="aladin-map" aria-label="Aladin sky map with source catalogs"></div>
@@ -135,7 +136,7 @@
   {% if homepage_catalog %}
   <a class="map-hint" href="{{ advanced_url }}" target="_top">Advanced search</a>
   {% endif %}
-  <button id="whole">Whole sky</button>
+  <button id="whole">Home</button>
   <button id="zoom-out" aria-label="Zoom out">−</button>
   <button id="zoom-in" aria-label="Zoom in">+</button>
   <form id="source-search" role="search">
@@ -176,29 +177,52 @@
     status('Could not load the Aladin sky map. Check your connection and reload.', true);
     throw new Error('Aladin Lite failed to load from all configured sources.');
   }
-  await A.init;
-  const aladin = A.aladin('#aladin-map', {
-    survey: 'P/DSS2/color',
-    target: '0 0',
-    fov: 180,
-    cooFrame: 'equatorial',
-    showReticle: false,
-    showFullscreenControl: false,
-    showGotoControl: false,
-    showSimbadPointerControl: false
-  });
+// Region loading settings
+const MAX_VIEW_RADIUS = 360;
+const MIN_LOAD_RADIUS = 0.25;
+const LOAD_PADDING = 1.5;
+const initialTarget = { ra: 40.09991, dec: -8.43352, fov: 0.1 };
+const catalogName = homepageCatalog ? 'homepage' : masterCatalog ? 'master' : 'default';
+
+function coneRequest(ra, dec, viewRadius) {
+  let radius = Math.max(MIN_LOAD_RADIUS, viewRadius * LOAD_PADDING);
+  if (radius >= 90) radius = 180;
+  const url = '/api/data?catalog=' + catalogName +
+    '&ra=' + ra.toFixed(6) + '&dec=' + dec.toFixed(6) + '&radius=' + radius.toFixed(4);
+  return { url, radius };
+}
+
+const startViewRadius = 0.5 * Math.hypot(initialTarget.fov ?? 0.5, initialTarget.fov ?? 0.5);
+const startRequest = coneRequest(initialTarget.ra, initialTarget.dec, startViewRadius);
+const prefetched = new Map([[
+  startRequest.url,
+  fetch(startRequest.url, { cache: 'no-store' }).then(res => {
+    if (!res.ok) throw new Error('Server returned ' + res.status);
+    return res.json();
+  })
+]]);
+prefetched.get(startRequest.url).catch(() => {});
+await A.init;
+const aladin = A.aladin('#aladin-map', {
+  survey: 'P/DSS2/color',
+  target: initialTarget.ra + ' ' + initialTarget.dec,
+  fov: initialTarget.fov ?? 0.5,
+  cooFrame: 'equatorial',
+  showReticle: false,
+  showFullscreenControl: false,
+  showGotoControl: false,
+  showSimbadPointerControl: false
+});
 
   const layerColors = { master: '#5b2a9d', prepared: '#8a71c6', spectral: '#c9b6f0' };
   const methodColors = { xray: '#2878d0', wedge: '#d94848', line: '#d94848', optical: '#27965a' };
   const layers = [];
   let all = [];
-  const byName = new Map();
   const recordsByKey = new Map();
   let preparedById = new Map();
-  let sourceDataReady = false;
   let selectedRecord = null;
   let activeCategory = '';
-  let fieldOfView = 180;
+  let fieldOfView = initialTarget.fov ?? 0.5;
   let activeMethods = new Set(['xray', 'wedge', 'line', 'optical']);
   const activeCatalogFilters = {
     optical: new Set(),
@@ -328,119 +352,192 @@
       spectralFit: activeCatalogFilters.spectralFit
     });
   }
+  function resetView() {
+  zoomTo(initialTarget.ra, initialTarget.dec, initialTarget.fov ?? 0.5);
+}
 
-  async function ensureCatalog(layer, key, label, color, rows) {
-    if (layer.catalogs.has(key)) return layer.catalogs.get(key);
-    const catalog = A.catalog({
-      name: label,
-      sourceSize: 4,
-      color
-    });
-    layer.catalogs.set(key, catalog);
-    layer.catalogCounts.set(key, 0);
+  function syncCatalog(layer, key, label, color, predicate) {
+  let entry = layer.catalogs.get(key);
+  if (!entry) {
+    const catalog = A.catalog({ name: label, sourceSize: 4, color });
     aladin.addCatalog(catalog);
+    entry = { catalog, processed: 0, count: 0, queue: Promise.resolve() };
+    layer.catalogs.set(key, entry);
+  }
+  // Serialize so overlapping refreshes never add the same rows twice
+  entry.queue = entry.queue.then(async () => {
     const chunkSize = 5000;
-    for (let start = 0; start < rows.length; start += chunkSize) {
-      status('Loading ' + Math.min(start + chunkSize, rows.length).toLocaleString() +
-        ' of ' + rows.length.toLocaleString() + ' positions for ' + label + '…');
+    while (entry.processed < layer.rows.length) {
+      const end = Math.min(entry.processed + chunkSize, layer.rows.length);
       const sources = [];
-      for (const row of rows.slice(start, start + chunkSize)) {
+      for (let i = entry.processed; i < end; i++) {
+        const row = layer.rows[i];
         const ra = Number(row.RA), dec = Number(row.DEC);
         if (!Number.isFinite(ra) || !Number.isFinite(dec) || Math.abs(dec) > 90) continue;
-        const { recordKey } = recordForRow(layer, row);
+        const { recordKey, sourceData } = recordForRow(layer, row);
+        if (!predicate(sourceData)) continue;
         sources.push(A.source(ra, dec, { recordKey }));
       }
-      if (sources.length) {
-        catalog.addSources(sources);
-        layer.catalogCounts.set(key, layer.catalogCounts.get(key) + sources.length);
-      }
-      if (start + chunkSize < rows.length) await new Promise(resolve => setTimeout(resolve, 0));
+      entry.processed = end;
+      if (sources.length) { entry.catalog.addSources(sources); entry.count += sources.length; }
+      if (end < layer.rows.length) await new Promise(resolve => setTimeout(resolve, 0));
     }
-    return catalog;
-  }
+    return entry;
+  });
+  return entry.queue;
+}
 
-  function renderLayerToggles() {
-    const host = $('layer-toggles');
-    host.replaceChildren();
-    for (const layer of layers) {
-      const label = h('label', 'layer-toggle');
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.checked = layer.enabled;
-      layer.toggle = checkbox;
-      checkbox.addEventListener('change', () => {
-        layer.enabled = checkbox.checked;
-        requestCatalogRefresh();
-      });
-      const swatch = h('i');
-      swatch.style.background = layer.hexColor;
-      label.append(checkbox, swatch, document.createTextNode(layer.name));
-      host.append(label);
-    }
-  }
+async function refreshCatalogVisibility() {
+  const revision = ++filterRevision;
+  const filterKey = 'criteria:' + filterSignature();
+  const catalogFiltersActive = hasCatalogFilters();
+  for (const layer of layers) for (const e of layer.catalogs.values()) e.catalog.hide();
 
-  async function refreshCatalogVisibility() {
-    const revision = ++filterRevision;
-    const filterKey = 'criteria:' + filterSignature();
-    const catalogFiltersActive = hasCatalogFilters();
-    for (const layer of layers) {
-      for (const catalog of layer.catalogs.values()) catalog.hide();
-    }
-    const work = [];
-    for (const layer of layers.filter(item => item.enabled)) {
-      if (activeCategory === 'agn') {
-        for (const method of activeMethods) {
-          const matches = layer.rows.filter(row => {
-            const sourceData = recordForRow(layer, row).sourceData;
-            return matchesCatalogFilters(sourceData) && matchesMethod(sourceData, method);
-          });
-          if (!matches.length) continue;
-          const key = filterKey + ':method:' + method;
-          work.push(ensureCatalog(
-            layer, key, layer.name + ' — ' + method, methodColors[method], matches
-          ));
-        }
-      } else if (activeCategory || catalogFiltersActive) {
-        const matches = layer.rows.filter(row => {
-          const sourceData = recordForRow(layer, row).sourceData;
-          return matchesCatalogFilters(sourceData) &&
-            (!activeCategory || matchesBptClass(sourceData, activeCategory));
-        });
-        if (matches.length) {
-          const label = layer.name + (activeCategory ? ' — ' + activeCategory : ' — filtered');
-          work.push(ensureCatalog(layer, filterKey, label, layer.hexColor, matches));
-        }
+  const pending = [];
+  for (const layer of layers.filter(item => item.enabled)) {
+    if (!activeCategory && !catalogFiltersActive) {
+      pending.push(syncCatalog(layer, 'base', layer.name, layer.hexColor, () => true));
+    } else if (activeCategory === 'agn') {
+      for (const method of activeMethods) {
+        pending.push(syncCatalog(
+          layer, filterKey + ':method:' + method, layer.name + ' — ' + method, methodColors[method],
+          src => matchesCatalogFilters(src) && matchesMethod(src, method)
+        ));
       }
+    } else {
+      const label = layer.name + (activeCategory ? ' — ' + activeCategory : ' — filtered');
+      pending.push(syncCatalog(
+        layer, filterKey, label, layer.hexColor,
+        src => matchesCatalogFilters(src) && (!activeCategory || matchesBptClass(src, activeCategory))
+      ));
     }
-    await Promise.all(work);
-    if (revision !== filterRevision) return;
-    let visibleCount = 0;
-    for (const layer of layers.filter(item => item.enabled)) {
-      if (!activeCategory && !catalogFiltersActive) {
-        const catalog = layer.catalogs.get('base');
-        if (catalog) {
-          catalog.show();
-          visibleCount += layer.catalogCounts.get('base') || 0;
-        }
-      } else if (activeCategory === 'agn') {
-        for (const method of activeMethods) {
-          const key = filterKey + ':method:' + method;
-          const catalog = layer.catalogs.get(key);
-          if (catalog) {
-            catalog.show();
-            visibleCount += layer.catalogCounts.get(key) || 0;
-          }
-        }
-      } else {
-        const catalog = layer.catalogs.get(filterKey);
-        if (catalog) {
-          catalog.show();
-          visibleCount += layer.catalogCounts.get(filterKey) || 0;
-        }
-      }
-    }
-    status(visibleCount.toLocaleString() + ' matching sources visible across enabled catalog layers.');
   }
+  const entries = await Promise.all(pending);
+  if (revision !== filterRevision) return;
+  let visibleCount = 0;
+  for (const e of entries) { e.catalog.show(); visibleCount += e.count; }
+  status(visibleCount.toLocaleString() + ' matching sources visible across enabled catalog layers.');
+}
+function renderLayerToggles() {
+  const host = $('layer-toggles');
+  host.replaceChildren();
+  for (const layer of layers) {
+    const label = h('label', 'layer-toggle');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = layer.enabled;
+    layer.toggle = checkbox;
+    checkbox.addEventListener('change', () => {
+      layer.enabled = checkbox.checked;
+      requestCatalogRefresh();
+    });
+    const swatch = h('i');
+    swatch.style.background = layer.hexColor;
+    const text = h('span');
+    text.append(document.createTextNode(layer.name));
+    const count = h('small');
+    count.style.display = 'block';
+    count.style.color = '#70647d';
+    layer.countEl = count;
+    text.append(count);
+    label.append(checkbox, swatch, text);
+    host.append(label);
+  }
+  updateLayerCounts();
+}
+
+function updateLayerCounts() {
+  for (const layer of layers) {
+    if (layer.countEl) layer.countEl.textContent = layer.rows.length.toLocaleString() + ' loaded so far';
+  }
+}
+const loadedCones = [];
+let fullSkyLoaded = false;
+let loadQueue = Promise.resolve();
+
+const viewRadiusForFov = fov => Math.min(180, fov * Math.SQRT1_2);
+
+function currentView() {
+  const [ra, dec] = aladin.getRaDec();
+  const fov = aladin.getFov();
+  const fx = Array.isArray(fov) ? Number(fov[0]) : Number(fov);
+  const fy = Array.isArray(fov) ? Number(fov[1]) : fx;
+  return { ra, dec, radius: Math.min(180, 0.5 * Math.hypot(fx, fy)) };
+}
+
+function isCovered(ra, dec, viewRadius) {
+  if (fullSkyLoaded) return true;
+  return loadedCones.some(c => separationDegrees(ra, dec, c.ra, c.dec) + viewRadius <= c.radius);
+}
+
+function addRows(data) {
+  const rowsByLayer = homepageCatalog
+    ? { master: data.master, prepared: data.prepared }
+    : { [layers[0].key]: data };
+  if (homepageCatalog) for (const row of data.prepared) preparedById.set(row.id, row); // before master rows
+  for (const layer of layers) {
+    for (const row of rowsByLayer[layer.key] || []) {
+      if (layer.seen.has(row.id)) continue;           // already loaded from an earlier cone
+      layer.seen.add(row.id);
+      layer.rows.push(row);
+      recordForRow(layer, row);                        // register so search/focus can find it
+    }
+  }
+  all = [...recordsByKey.values()];
+  updateLayerCounts();
+}
+
+async function doLoadRegion(ra, dec, viewRadius) {
+  if (isCovered(ra, dec, viewRadius)) return;
+  const { url, radius } = coneRequest(ra, dec, viewRadius);
+  status('Loading sources within ' + radius.toFixed(2) + '° of the view…');
+  let data;
+  if (prefetched.has(url)) {
+    data = await prefetched.get(url);
+    prefetched.delete(url);
+  } else {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('Server returned ' + res.status);
+    data = await res.json();
+  }
+  addRows(data);
+  if (radius >= 180) fullSkyLoaded = true;
+  else loadedCones.push({ ra, dec, radius });
+  await refreshCatalogVisibility();
+}
+// Serialized, so rapid pans/zooms never overlap
+function loadRegion(ra, dec, viewRadius) {
+  const run = loadQueue.then(() => doLoadRegion(ra, dec, viewRadius));
+  loadQueue = run.catch(() => {});
+  return run;
+}
+
+let viewTimer = null;
+function onViewChanged() {
+  clearTimeout(viewTimer);
+  viewTimer = setTimeout(() => {
+    const v = currentView();
+    loadRegion(v.ra, v.dec, v.radius).catch(error => {
+      console.error(error);
+      status('Could not load sources: ' + error.message, true);
+    });
+  }, 250);
+}
+
+const nearestRecord = (ra, dec) => all.reduce((best, record) => {
+  const distance = separationDegrees(ra, dec, record.ra, record.dec);
+  return !best || distance < best.distance ? { record, distance } : best;
+}, null);
+
+async function goToSource(match) {
+  zoomTo(match.ra, match.dec);
+  await loadRegion(match.ra, match.dec, viewRadiusForFov(fieldOfView));
+  focusSource(
+    recordsByKey.get('source:' + match.id) ||
+    recordsByKey.get('master:' + match.id) ||
+    nearestRecord(match.ra, match.dec)?.record
+  );
+}
 
   function requestCatalogRefresh() {
     refreshCatalogVisibility().catch(error => {
@@ -493,11 +590,6 @@
     return Math.acos(Math.min(1, Math.max(-1, cosine))) / radians;
   }
 
-  function resetView() {
-    fieldOfView = 180;
-    aladin.gotoRaDec(0, 0);
-    aladin.setFoV(fieldOfView);
-  }
 
   /* ---------- selected-source info ---------- */
 
@@ -846,27 +938,20 @@
     zoomTo(center[0], center[1], fieldOfView * factor);
   }
 
-  $('source-search').addEventListener('submit', event => {
-    event.preventDefault();
-    const query = $('source-query').value.trim();
-    const searchStatus = $('search-status');
-    searchStatus.className = '';
-    if (!query) {
-      searchStatus.textContent = 'Enter a source name or RA and Dec.';
-      return;
-    }
-    if (!sourceDataReady) {
-      searchStatus.textContent = 'Source positions are still loading. Try again shortly.';
-      return;
-    }
+  $('source-search').addEventListener('submit', async event => {
+  event.preventDefault();
+  const query = $('source-query').value.trim();
+  const searchStatus = $('search-status');
+  searchStatus.className = '';
+  if (!query) { searchStatus.textContent = 'Enter a source name or RA and Dec.'; return; }
 
+  try {
     const coordinates = parseCoordinates(query);
     if (coordinates) {
-      const nearest = all.reduce((best, record) => {
-        const distance = separationDegrees(coordinates.ra, coordinates.dec, record.ra, record.dec);
-        return !best || distance < best.distance ? { record, distance } : best;
-      }, null);
+      searchStatus.textContent = 'Loading sources around that position…';
       zoomTo(coordinates.ra, coordinates.dec);
+      await loadRegion(coordinates.ra, coordinates.dec, viewRadiusForFov(fieldOfView));
+      const nearest = nearestRecord(coordinates.ra, coordinates.dec);
       if (nearest && nearest.distance <= 60 / 3600) {
         focusSource(nearest.record);
         const sourceName = signedIn && nearest.record.name ? nearest.record.name : 'a source';
@@ -879,26 +964,51 @@
       return;
     }
 
-    if (!signedIn) {
-      searchStatus.textContent = 'Sign in to search source names.';
-      return;
-    }
+    if (!signedIn) { searchStatus.textContent = 'Sign in to search source names.'; return; }
 
-    const normalizedQuery = query.toLowerCase();
-    const exactMatch = byName.get(normalizedQuery);
-    const matches = exactMatch ? [exactMatch] :
-      all.filter(record => record.name?.toLowerCase().includes(normalizedQuery));
-    if (matches.length === 1) {
-      focusSource(matches[0]);
-      searchStatus.textContent = 'Showing ' + matches[0].name + '.';
+    // Names are no longer all in memory, so ask the server
+    searchStatus.textContent = 'Searching…';
+    const res = await fetch('/api/search?q=' + encodeURIComponent(query) + '&limit=25');
+    if (!res.ok) throw new Error('Search failed (' + res.status + ').');
+    const matches = await res.json();
+    const exact = matches.find(m => m.name.toLowerCase() === query.toLowerCase());
+    const pick = exact || (matches.length === 1 ? matches[0] : null);
+    if (pick) {
+      await goToSource(pick);
+      searchStatus.textContent = 'Showing ' + pick.name + '.';
     } else if (matches.length > 1) {
-      searchStatus.textContent = matches.length.toLocaleString() +
+      searchStatus.textContent = matches.length + (matches.length >= 25 ? '+' : '') +
         ' sources match; enter a more specific name.';
     } else {
       searchStatus.className = 'err';
       searchStatus.textContent = 'No source found for "' + query + '".';
     }
-  });
+  } catch (error) {
+    searchStatus.className = 'err';
+    searchStatus.textContent = error.message;
+  }
+});
+
+// Autocomplete from the server instead of preloading 5000 names
+let suggestTimer = null;
+$('source-query').addEventListener('input', () => {
+  if (!signedIn) return;
+  clearTimeout(suggestTimer);
+  suggestTimer = setTimeout(async () => {
+    const q = $('source-query').value.trim();
+    if (q.length < 2 || parseCoordinates(q)) return;
+    try {
+      const res = await fetch('/api/search?q=' + encodeURIComponent(q) + '&limit=20');
+      if (!res.ok) return;
+      const list = $('source-names');
+      list.replaceChildren(...(await res.json()).map(m => {
+        const option = document.createElement('option');
+        option.value = m.name;
+        return option;
+      }));
+    } catch {}
+  }, 200);
+});
 
   $('whole').onclick = resetView;
   $('zoom-in').onclick = () => zoomBy(1 / 1.6);
@@ -941,71 +1051,30 @@
     if (key) selectSource(recordsByKey.get(key));
   });
 
-  try {
-    const catalog = homepageCatalog ? 'homepage' : masterCatalog ? 'master' : 'default';
-    const dataUrl = '/api/data?catalog=' + catalog;
-    const res = await fetch(dataUrl, { cache: 'no-store' });
-    if (!res.ok) throw new Error('Server returned ' + res.status);
-    const data = await res.json();
-    const preparedRows = homepageCatalog ? data.prepared : null;
-    const catalogLayers = homepageCatalog
-      ? [
-          {
-            key: 'master',
-            name: 'CSC Master-level sources (' + data.master.length.toLocaleString() + ' sources)',
-            hexColor: '#5b2a9d',
-            rows: data.master
-          },
-          {
-            key: 'prepared',
-            name: 'eCSC (' + data.prepared.length.toLocaleString() + ' sources)',
-            hexColor: '#c9b6f0',
-            rows: data.prepared
-          }
-        ]
-      : [{
-          key: masterCatalog ? 'master' : 'prepared',
-          name: masterCatalog ? 'Master-level sources' : 'eCSC',
-          hexColor: masterCatalog ? '#5b2a9d' : '#8a71c6',
-          rows: data
-        }];
-    preparedById = new Map((preparedRows || []).map(row => [row.id, row]));
-    for (const layer of catalogLayers) {
-      Object.assign(layer, {
-        enabled: true,
-        catalogs: new Map(),
-        catalogCounts: new Map(),
-        recordKeys: new Set()
-      });
-      layers.push(layer);
-    }
+  const layerDefs = homepageCatalog
+  ? [
+      { key: 'master',   name: 'CSC Master-level sources', hexColor: '#5b2a9d' },
+      { key: 'prepared', name: 'eCSC',                     hexColor: '#c9b6f0' }
+    ]
+  : [{
+      key: masterCatalog ? 'master' : 'prepared',
+      name: masterCatalog ? 'Master-level sources' : 'eCSC',
+      hexColor: masterCatalog ? '#5b2a9d' : '#8a71c6'
+    }];
+for (const def of layerDefs) {
+  layers.push({ ...def, enabled: true, catalogs: new Map(), recordKeys: new Set(), rows: [], seen: new Set() });
+}
+renderLayerToggles();
 
-    for (const layer of layers) {
-      await ensureCatalog(layer, 'base', layer.name, layer.hexColor, layer.rows);
-    }
-    all = [...recordsByKey.values()];
-    sourceDataReady = true;
-    if (signedIn) {
-      for (const record of all) {
-        if (!record.name) continue;
-        const name = record.name.toLowerCase();
-        if (!byName.has(name)) byName.set(name, record);
-      }
-      const nameList = $('source-names');
-      for (const record of byName.values()) {
-        if (nameList.childElementCount >= 5000) break;
-        const option = document.createElement('option');
-        option.value = record.name;
-        nameList.appendChild(option);
-      }
-    }
-    renderLayerToggles();
-    await refreshCatalogVisibility();
-    status('Loaded source positions across ' + catalogLayers.length + ' catalog layers.');
-  } catch (e) {
-    console.error(e);
-    status('Could not load source positions: ' + e.message, true);
-  }
+try {
+  await loadRegion(initialTarget.ra, initialTarget.dec, startViewRadius);
+  status('Loaded ' + all.length.toLocaleString() + ' sources around the starting view. Zoom out to load more.');
+} catch (e) {
+  console.error(e);
+  status('Could not load source positions: ' + e.message, true);
+}
+aladin.on('positionChanged', onViewChanged);
+aladin.on('zoomChanged', onViewChanged);
 </script>
 </body>
 </html>

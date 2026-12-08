@@ -4,97 +4,131 @@
 {% block head %}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
-  .users-intro { padding-bottom: 8px; }
-  .users-wide { width: 100%; max-width: 1100px; margin: 0 auto; padding: 0 20px 64px; }
+  /* page layout: small sign-up bar on the left, content on the right */
+  .users-layout { flex: 1; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 36px;
+                  width: 100%; max-width: 1300px; margin: 0 auto; padding: 32px 24px 64px; }
+  .users-layout.no-side { grid-template-columns: minmax(0, 1fr); }
+  .users-side { position: sticky; top: 16px; align-self: start; }
+  .users-body main { max-width: none; margin: 0; padding: 0 0 8px; }  /* override index.html's 760px column */
+  .users-body .users-wide { max-width: none; margin: 0; padding: 0; }
+
   .users-stats { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 16px; }
   .users-stat { flex: 1 1 140px; padding: 12px 16px; border: 1px solid var(--line);
                 border-radius: 10px; background: var(--panel); }
   .users-stat strong { display: block; font-size: 26px; color: var(--accent); line-height: 1.2; }
   .users-stat span { color: var(--muted); font-size: 13px; }
-  #users-map { height: 520px; border: 1px solid var(--line); border-radius: 10px; }
+  #users-map { height: 520px; border: 1px solid var(--line); border-radius: 10px;
+               position: relative; z-index: 0; isolation: isolate; }
+  /* keep the site menu above Leaflet's layers (which go up to z-index 1000) */
+  #scrim  { z-index: 2000 !important; }
+  #drawer { z-index: 2001 !important; }
   .users-empty { padding: 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); }
-  .users-list { margin-top: 24px; }
-  .users-list summary { cursor: pointer; color: var(--accent); margin-bottom: 10px; }
-  .users-list table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  .users-list th, .users-list td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; }
-  .users-list td.n { text-align: right; font-variant-numeric: tabular-nums; width: 90px; }
+  .users-regions { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .users-regions li { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
+                      background: var(--panel); font-size: 14px; color: var(--ink); }
+  .users-regions b { color: var(--accent); }
   .users-note { color: var(--muted); font-size: 13px; margin-top: 10px; }
-  @media (max-width: 700px) { #users-map { height: 380px; } }
+
+  .users-cta-wrap { padding: 4px 0; text-align: left; }
+  .users-cta-headline { margin: 0 0 16px; font-size: 28px; font-weight: 800;
+                        line-height: 1.15; letter-spacing: -0.01em;
+                        background: linear-gradient(90deg, #5b2a9d, #b24fd6, #5b2a9d);
+                        background-size: 200% auto;
+                        -webkit-background-clip: text; background-clip: text;
+                        -webkit-text-fill-color: transparent; color: #7046a8;
+                        animation: users-shimmer 6s linear infinite; }
+  .users-cta { display: inline-block; padding: 14px 34px; border-radius: 999px;
+               background: linear-gradient(135deg, #7046a8, #9b5fd0); color: #fff;
+               font-size: 15px; font-weight: 700; text-decoration: none;
+               box-shadow: 0 6px 20px rgba(112, 70, 168, .35);
+               transition: transform .15s ease, box-shadow .15s ease;
+               animation: users-pulse 2.8s ease-in-out infinite; }
+  .users-cta:hover { transform: translateY(-2px) scale(1.04); color: #fff;
+                     box-shadow: 0 10px 28px rgba(112, 70, 168, .5); }
+  .users-cta:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  @keyframes users-shimmer { to { background-position: 200% center; } }
+  @keyframes users-pulse {
+    0%, 100% { box-shadow: 0 6px 20px rgba(112, 70, 168, .35); }
+    50%      { box-shadow: 0 6px 30px rgba(155, 95, 208, .65); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .users-cta-headline, .users-cta { animation: none; }
+    .users-cta { transition: none; }
+  }
+  @media (max-width: 900px) {
+    .users-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .users-side { position: static; order: -1; }
+    #users-map { height: 380px; }
+  }
 </style>
 {% endblock %}
 
 {% block content %}
-<main class="users-intro">
-  <h1>{{ page_title }}</h1>
-  <p>
-    The eCSC is used by researchers around the world. The map below shows the institutions of
-    registered users. Only institution names and counts are shown; no names or email addresses
-    are displayed.
-  </p>
-</main>
+<div class="users-layout">
+  <aside class="users-side" aria-label="Sign up">
+    <div class="users-cta-wrap">
+      <p class="users-cta-headline">Interested in joining our database of users?</p>
+      <a class="users-cta" href="{{ url_for('ecsc.register') }}">Sign up now!</a>
+    </div>
+  </aside>
 
-<div class="users-wide">
-  <div class="users-stats">
-    <div class="users-stat"><strong>{{ total_users }}</strong><span>registered users</span></div>
-    <div class="users-stat"><strong>{{ places|length }}</strong><span>institutions on the map</span></div>
-    <div class="users-stat"><strong>{{ country_count }}</strong><span>countries</span></div>
-  </div>
+  <div class="users-body">
+    <main class="users-intro">
+      <h1>{{ page_title }}</h1>
+      <p>
+        We are proud to share that the eCSC is currently in use by researchers at Harvard University, Clemson University,
+        California Institute of Technology, and the Max Planck Institute to explore topics ranging from machine learning to AGN feedback.
+      </p>
+    </main>
 
-  {% if places %}
-  <div id="users-map" role="application" aria-label="World map of user institutions"></div>
-  {% else %}
-  <p class="users-empty">No institution locations are available yet.</p>
-  {% endif %}
+    <div class="users-wide">
+      <div class="users-stats">
+        <div class="users-stat"><strong>{{ total_users }}</strong><span>registered users</span></div>
+        <div class="users-stat"><strong>{{ country_count }}</strong><span>countries</span></div>
+      </div>
 
-  {% if places %}
-  <details class="users-list">
-    <summary>Show all {{ places|length }} institutions as a list</summary>
-    <table>
-      <thead><tr><th scope="col">Institution</th><th scope="col">Country</th><th scope="col" class="n">Users</th></tr></thead>
-      <tbody>
+      {% if places %}
+      <div id="users-map" role="application" aria-label="World map of where users are based"></div>
+      <ul class="users-regions" aria-label="Users by region">
         {% for place in places %}
-        <tr><td>{{ place.name }}</td><td>{{ place.country or '' }}</td><td class="n">{{ place.count }}</td></tr>
+        <li>{{ place.label }}: <b>{{ place.count }}</b></li>
         {% endfor %}
-      </tbody>
-    </table>
-  </details>
-  {% endif %}
-  {% if unlocated_users %}
-  <p class="users-note">{{ unlocated_users }} user{{ '' if unlocated_users == 1 else 's' }} not shown on the map (institution not yet located).</p>
-  {% endif %}
+      </ul>
+      {% else %}
+      <p class="users-empty">No user locations are available yet.</p>
+      {% endif %}
+      {% if unlocated_users %}
+      <p class="users-note">{{ unlocated_users }} user{{ '' if unlocated_users == 1 else 's' }} not shown on the map (location not yet determined).</p>
+      {% endif %}
+    </div>
+  </div>
 </div>
 
 {% if places %}
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="application/json" id="user-places-data">{{ places|tojson }}</script>
 <script>
-  const places = {{ places|tojson }};
+(function () {
+  // Wrapped in a function so these names stay local to this page.
+  const userPlaces = JSON.parse(document.getElementById('user-places-data').textContent);
   const map = L.map('users-map', { worldCopyJump: true, minZoom: 1, scrollWheelZoom: false });
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(map);
+  map.fitBounds([[-55, -135], [70, 155]]);
 
-  const bounds = [];
-  for (const place of places) {
-    const radius = 6 + 3 * Math.sqrt(place.count);
-    const marker = L.circleMarker([place.lat, place.lon], {
-      radius, color: '#5b368e', weight: 1.5, fillColor: '#7046a8', fillOpacity: 0.55
-    }).addTo(map);
-    // Institution names are user-entered: build the popup from text nodes, never HTML.
-    const box = document.createElement('div');
-    const title = document.createElement('strong');
-    title.textContent = place.name;
-    box.append(title, document.createElement('br'),
-      document.createTextNode(place.count + (place.count === 1 ? ' user' : ' users')));
-    marker.bindPopup(box);
-    marker.bindTooltip(place.name);
-    bounds.push([place.lat, place.lon]);
+  for (const place of userPlaces) {
+    const text = place.label + ': ' + place.count + (place.count === 1 ? ' user' : ' users');
+    L.circleMarker([place.lat, place.lon], {
+      radius: 10 + 5 * Math.sqrt(place.count),
+      color: '#5b368e', weight: 1.5, fillColor: '#7046a8', fillOpacity: 0.5
+    }).addTo(map).bindTooltip(text).bindPopup(document.createTextNode(text));
   }
-  if (bounds.length === 1) map.setView(bounds[0], 5);
-  else map.fitBounds(bounds, { padding: [30, 30], maxZoom: 6 });
   // Enable wheel zoom only after the map is clicked, so page scrolling isn't hijacked.
   map.on('click', () => map.scrollWheelZoom.enable());
   map.on('mouseout', () => map.scrollWheelZoom.disable());
+})();
 </script>
 {% endif %}
 {% endblock %}
